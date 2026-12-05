@@ -1,51 +1,31 @@
 ---
 author: Hiroaki Natsume
 title: NSGAII sampler with Initial Trials
-description: Sampler using NSGAII algorithm with initial trials. It also supports the selection of mutation methods.
+description: An NSGA-II sampler that warm-starts from completed trials in an existing study and uses nondominated sorting and crowding distance to select survivors.
 tags: [Sampler, Multi-Objective, GA, Warmstart]
-optuna_versions: [4.5.0]
+optuna_versions: [5.1.0]
 license: MIT License
 ---
 
 ## Abstract
 
-If Optuna's built-in NSGAII has a study obtained from another sampler, but continues with that study, it cannot be used as the first generation, and optimization starts from zero.
-This means that even if you already know good individuals, you cannot use it in the GA.
+NSGAIIwIT extends Optuna's NSGA-II sampler so a run can start from a study optimized with another sampler. Completed trials are candidates for the first parent population, so NSGA-II can build on promising solutions from earlier objective evaluations.
 
-In this implementation, the already sampled results are included in the initial individuals of the GA to perform the optimization.
+The initial population includes completed trials assigned to generation zero and those with no NSGAIIwIT generation assigned. If fewer than `population_size` trials are available, new evaluations fill the initial population. Once it reaches that size, subsequent trials can use the selected parents. With parallel optimization, trials already in progress can make the initial population larger than `population_size`.
 
-Note, however, that this has the effect that the implementation does not necessarily support multi-threading in the generation of the initial generation.
-After the initial generation, the implementation is similar to the built-in NSGAII.
-
-### Differences from Optuna's NSGA-II
-
-- If an existing trial exists, it will be used as the initial generation
-- Multiple mutation methods are available for selection
-- During tournament selection for crossover calculations, congestion distance is considered
-  - Optuna's NSGA-II performs parent tournament selection based solely on dominance relationships without considering congestion distance
+After initialization, parent tournaments use dominance to choose individuals for crossover. Survivor selection uses nondominated sorting and crowding distance to retain competitive solutions and maintain diversity. For constrained studies, dominance comparisons favor feasible solutions and prefer smaller total violations among infeasible solutions.
 
 ## APIs
 
-- `NSGAIIwITSampler(*, mutation=None, population_size=50, mutation_prob=None, crossover=None, crossover_prob=0.9, swapping_prob=0.5, seed=None, constraints_func=None, elite_population_selection_strategy=None, after_trial_strategy=None)`
-  - `mutation`: Mutation to be applied when creating child individual. If None, `UniformMutation` is selected.
-    - For categorical variables, it is always `UniformMutation`.
-  - The other arguments are the same as for Optuna's NSGA-II.
+`NSGAIIwITSampler` accepts the same arguments as [Optuna's `NSGAIISampler`](https://optuna.readthedocs.io/en/v5.1.0/reference/samplers/generated/optuna.samplers.NSGAIISampler.html). For new constraints, set them in the objective with `Trial.set_constraint`.
 
-### Supported Mutation Methods
-
-- `UniformMutation()`
-  - Mutation using a uniform distribution for generating new values.
-- `PolynomialMutation(eta=20)`
-  - Mutation using a polynomial distribution.
-  - `eta`: Distribution index. Larger values produce narrower distributions. Recommended range: `eta in [20, 100]`.
-- `GaussianMutation(sigma_factor=1/30)`
-  - Mutation using a Gaussian distribution.
-  - `sigma_factor`: Factor multiplied by the search range to determine sigma. When `sigma_factor=1.0`, sigma equals the full search range.
+Pass an Optuna `BaseMutation` instance as `mutation` to mutate selected numerical parameters. With `mutation=None`, Optuna resamples selected parameters independently. Selected categorical parameters are always resampled independently.
 
 ## Example
 
 ```python
 import optuna
+from optuna.samplers.nsgaii import PolynomialMutation
 import optunahub
 
 
@@ -62,7 +42,7 @@ study_name = "test"
 directions = ["minimize", "minimize"]
 seed = 42
 
-# Sampling 0 generation using enqueueing & qmc sampler
+# Evaluate the initial population with an enqueued point and the QMC sampler.
 study = optuna.create_study(
     directions=directions,
     sampler=optuna.samplers.QMCSampler(seed=seed),
@@ -81,7 +61,7 @@ study.optimize(objective, n_trials=128)
 module = optunahub.load_module(
     "samplers/nsgaii_with_initial_trials",
 )
-mutation = module.PolynomialMutation(eta=20)
+mutation = PolynomialMutation(eta=20)
 sampler = module.NSGAIIwITSampler(population_size=25, seed=seed, mutation=mutation)
 
 study = optuna.create_study(
@@ -96,14 +76,24 @@ study.optimize(objective, n_trials=100)
 optuna.visualization.plot_pareto_front(study).show()
 ```
 
+## Using an older Optuna version
+
+For Optuna v4 or v5.0, load the earlier sampler by pinning the registry commit with `ref`.
+
+```python
+import optunahub
+
+
+module = optunahub.load_module(
+    "samplers/nsgaii_with_initial_trials",
+    ref="e08a2d588fdbeb70978ce5f20c62af0a5c32835a",
+)
+sampler = module.NSGAIIwITSampler()
+```
+
 ## Others
 
-The implementation is modified Optuna's NSGAII to consider initial trials and mutation. Its license and documentation are below.
+This sampler extends Optuna's NSGA-II implementation.
 
-- [Documentation](https://optuna.readthedocs.io/en/stable/reference/samplers/generated/optuna.samplers.NSGAIISampler.html)
+- [Mutation and crossover documentation](https://optuna.readthedocs.io/en/v5.1.0/reference/samplers/nsgaii.html)
 - [License](https://github.com/optuna/optuna/blob/master/LICENSE)
-
-### Reference
-
-- Mutation
-  - Deb, Kalyanmoy., & Deb, Debayan. (2014). Analysing Mutation Schemes for Real-parameter Genetic Algorithms. International Journal of Artificial Intelligence and Soft Computing, 4(1), 1-28.

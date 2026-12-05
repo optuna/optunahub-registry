@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 from typing import Literal
-from typing import Sequence
 from typing import TYPE_CHECKING
 import warnings
 
 import numpy as np
 import numpy.typing as npt
 from optuna._hypervolume import compute_hypervolume
-from optuna.samplers.nsgaii._constraints_evaluation import _evaluate_penalty
+from optuna.samplers.nsgaii._constraints_evaluation import _validate_constraints
+from optuna.samplers.nsgaii._elite_population_selection_strategy import _rank_population
 from optuna.study import StudyDirection
-from optuna.study._multi_objective import _fast_non_domination_rank
+from optuna.study._constrained_optimization import _is_constrained_optimization
+from optuna.study._multi_objective import _is_pareto_front
 from optuna.trial import FrozenTrial
 from scipy.stats import qmc
 
@@ -81,15 +82,21 @@ class HypEElitePopulationSelectionStrategy:
         Returns:
             Selected elite population.
         """
+        is_constrained = _is_constrained_optimization(population)
+        _validate_constraints(population, is_constrained=is_constrained)
         if len(population) <= self._population_size:
             return population
-        population_par_rank = self._rank_population(population, study.directions)
+        population_per_rank = _rank_population(
+            population, study.directions, is_constrained=is_constrained
+        )
 
         elite_population: list[FrozenTrial] = []
 
-        for individuals in population_par_rank:
+        for individuals in population_per_rank:
             if len(elite_population) + len(individuals) <= self._population_size:
                 elite_population.extend(individuals)
+                if len(elite_population) == self._population_size:
+                    break
             else:
                 n_truncate = len(elite_population) + len(individuals) - self._population_size
                 remaining_individuals = self._truncate_by_hypervolume_contributions(
@@ -99,36 +106,6 @@ class HypEElitePopulationSelectionStrategy:
                 break
 
         return elite_population
-
-    def _rank_population(
-        self,
-        population: list[FrozenTrial],
-        directions: Sequence[StudyDirection],
-        *,
-        is_constrained: bool = False,
-    ) -> list[list[FrozenTrial]]:
-        """
-        Same as optuna.samplers.nsgaii._elite_population_selection_strategy._rank_population in optuna v4.6.
-        """
-        if len(population) == 0:
-            return []
-
-        objective_values = np.array([trial.values for trial in population], dtype=np.float64)
-        objective_values *= np.array(
-            [-1.0 if d == StudyDirection.MAXIMIZE else 1.0 for d in directions]
-        )
-        penalty = _evaluate_penalty(population) if is_constrained else None
-
-        domination_ranks = _fast_non_domination_rank(objective_values, penalty=penalty)
-        population_per_rank: list[list[FrozenTrial]] = [
-            [] for _ in range(max(domination_ranks) + 1)
-        ]
-        for trial, rank in zip(population, domination_ranks):
-            if rank == -1:
-                continue
-            population_per_rank[rank].append(trial)
-
-        return population_per_rank
 
     def _truncate_by_hypervolume_contributions(
         self,
@@ -140,15 +117,28 @@ class HypEElitePopulationSelectionStrategy:
         remaining_individuals = list(population)
         n_select = len(population) - n_truncate
         reference_point = self._calculate_reference_point(study, remaining_individuals)
+        directions = study.directions
+        use_exact = self._should_use_exact_hypervolume(len(directions))
+        assume_pareto = False
+        if use_exact and len(population) > 1:
+            signs = [-1 if direction == StudyDirection.MAXIMIZE else 1 for direction in directions]
+            values = np.array([trial.values for trial in population]) * signs
+            ordered_values = values[values[:, 0].argsort()]
+            # Distinct first coordinates give both Optuna paths the same order. Check the
+            # objective front because constrained ranks can group dominated points together.
+            # Both conditions still hold as individuals are removed from a verified front.
+            assume_pareto = bool(
+                np.all(ordered_values[:-1, 0] < ordered_values[1:, 0])
+                and np.all(_is_pareto_front(ordered_values, assume_unique_lexsorted=True))
+            )
 
         for _ in range(n_truncate):
             if len(remaining_individuals) <= 1:
                 break
 
-            use_exact = self._should_use_exact_hypervolume(len(study.directions))
             if use_exact:
                 fitness_values = self._compute_exact_hypervolume_contributions(
-                    study, remaining_individuals, reference_point
+                    study, remaining_individuals, reference_point, assume_pareto=assume_pareto
                 )
             else:
                 fitness_values = self._estimate_hypervolume_contributions(
@@ -197,6 +187,8 @@ class HypEElitePopulationSelectionStrategy:
         study: Study,
         population: list[FrozenTrial],
         reference_point: npt.NDArray[np.float64],
+        *,
+        assume_pareto: bool = False,
     ) -> npt.NDArray[np.float64]:
         """Compute exact hypervolume contributions for each individual."""
         n_population = len(population)
@@ -210,7 +202,9 @@ class HypEElitePopulationSelectionStrategy:
                 normalized_values[:, i] = -normalized_values[:, i]
                 normalized_ref[i] = -normalized_ref[i]
 
-        total_hypervolume = compute_hypervolume(normalized_values, normalized_ref)
+        total_hypervolume = compute_hypervolume(
+            normalized_values, normalized_ref, assume_pareto=assume_pareto
+        )
 
         # Compute hypervolume contribution for each individual
         contributions = np.zeros(n_population)
@@ -219,7 +213,9 @@ class HypEElitePopulationSelectionStrategy:
                 [normalized_values[:i], normalized_values[i + 1 :]], axis=0
             )
             if len(remaining_values) > 0:
-                hv_without_i = compute_hypervolume(remaining_values, normalized_ref)
+                hv_without_i = compute_hypervolume(
+                    remaining_values, normalized_ref, assume_pareto=assume_pareto
+                )
             else:
                 hv_without_i = 0.0
 
@@ -260,29 +256,26 @@ class HypEElitePopulationSelectionStrategy:
         if box_volume <= 0 or fitness_param <= 0:
             return np.ones(n_population)
 
-        # Initialize fitness values
-        hv_estimates = np.zeros(n_population)
+        # Every sample with the same number of dominators contributes the same weight.
+        counts = np.arange(1, min(fitness_param, n_population) + 1)
+        previous_counts = counts[:-1]
+        ratios = (fitness_param - previous_counts) / (n_population - previous_counts)
+        alpha = np.concatenate(([1.0], np.cumprod(ratios)))
+        weights = np.zeros(n_population + 1)
+        weights[counts] = (alpha / counts) * (box_volume / self._n_samples)
 
-        # perform sampling
         sampling_points = self._generate_sampling_points(lower_bounds, upper_bounds)
-        for sample in sampling_points:
-            dominators = []
-            for i in range(n_population):
-                if np.all(normalized_values[i] <= sample):
-                    dominators.append(i)
-
-            # hit in a relevant partition (|UP| <= k)
-            n_dominators = len(dominators)
-            if 0 < n_dominators <= fitness_param:
-                alpha = 1.0
-                for j in range(1, n_dominators):
-                    if n_population - j != 0:
-                        alpha *= (fitness_param - j) / (n_population - j)
-
-                # Update hypervolume estimates for each dominator
-                contribution = (alpha / n_dominators) * (box_volume / self._n_samples)
-                for idx in dominators:
-                    hv_estimates[idx] += contribution
+        hv_estimates = np.zeros(n_population)
+        # Bound the sample-by-candidate comparison array for large fronts.
+        batch_size = max(1, 1_000_000 // normalized_values.size)
+        for start in range(0, len(sampling_points), batch_size):
+            samples = sampling_points[start : start + batch_size]
+            dominates = np.all(normalized_values[:, None, :] <= samples[None, :, :], axis=2)
+            contributions = np.where(dominates, weights[dominates.sum(axis=0)], 0.0)
+            # Continue summing in Sobol order to preserve floating-point tie breaking.
+            contributions[:, 0] += hv_estimates
+            np.cumsum(contributions, axis=1, out=contributions)
+            hv_estimates[:] = contributions[:, -1]
 
         return hv_estimates
 

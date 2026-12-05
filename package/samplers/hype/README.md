@@ -1,19 +1,19 @@
 ---
 author: Hiroaki Natsume
 title: HypE Sampler
-description: Sampler using HypE (Hypervolume Estimation Algorithm) for many-objective optimization. It uses Quasi-Monte Carlo sampling for efficient hypervolume estimation.
+description: A HypE sampler for many-objective optimization that estimates hypervolume contributions with Sobol sampling. It supports constraints and warm starts.
 tags: [Sampler, Multi-Objective, Many-Objective, GA, Warmstart]
-optuna_versions: [4.5.0]
+optuna_versions: [5.1.0]
 license: MIT License
 ---
 
 ## Abstract
 
-HypE (Hypervolume Estimation Algorithm) is a fast hypervolume-based evolutionary algorithm designed for many-objective optimization problems.
+HypE (Hypervolume Estimation Algorithm) is a hypervolume-based evolutionary algorithm designed for many-objective optimization. The sampler ranks trials by dominance, accounting for constraints when specified, and fills the next population starting with the highest-ranked front. When a front is too large to fit, it repeatedly removes the trial with the smallest hypervolume contribution until the front fits.
 
-Unlike traditional hypervolume-based methods that become computationally expensive with increasing objectives, HypE uses Monte Carlo sampling to efficiently estimate hypervolume contributions.
+Exact hypervolume calculations can become costly as the number of objectives grows. By default, HypESampler computes contributions exactly for up to three objectives and estimates them with Sobol quasi-Monte Carlo sampling for more objectives.
 
-It employs a greedy selection strategy that preferentially retains individuals with higher hypervolume contributions, enabling effective convergence toward the Pareto front.
+When warm-starting from an existing study, completed trials are candidates for the initial population. Parent selection begins when that population reaches `population_size`.
 
 ## APIs
 
@@ -21,23 +21,15 @@ It employs a greedy selection strategy that preferentially retains individuals w
   - `population_size`: Size of the population for the evolutionary algorithm. Default is 50.
   - `n_samples`: Number of samples for hypervolume estimation using Quasi-Monte Carlo. Should be a power of 2 for optimal Sobol sequence performance. Default is 4096.
   - `hypervolume_method`: Method for hypervolume contribution calculation. If "auto", "exact" is used when the number of objectives is 3 or less, and "estimation" is used otherwise, following the original HypE paper. If "exact", exact hypervolume calculation is always used. If "estimation", Monte Carlo estimation is always used. Default is "auto".
-  - `mutation`: Mutation to be applied when creating child individuals. If `None`, `UniformMutation` is selected.
-    - For categorical variables, it is always `UniformMutation`.
+  - Pass an Optuna `BaseMutation` instance as `mutation` to mutate selected numerical parameters. With `mutation=None`, Optuna resamples selected parameters independently. Selected categorical parameters are always resampled independently.
   - `mutation_prob`: Probability of mutation for each parameter. If `None`, it defaults to `1.0 / n_params`.
   - `crossover`: Crossover to be applied when creating child individuals. If `None`, `UniformCrossover` is selected.
   - `crossover_prob`: Probability of crossover. Default is 0.9.
   - `seed`: Random seed for reproducibility.
 
-### Supported Mutation Methods
+### Constraints
 
-- `UniformMutation()`
-  - Mutation using a uniform distribution for generating new values.
-- `PolynomialMutation(eta=20)`
-  - Mutation using a polynomial distribution.
-  - `eta`: Distribution index. Larger values produce narrower distributions. Recommended range: `eta in [20, 100]`.
-- `GaussianMutation(sigma_factor=1/30)`
-  - Mutation using a Gaussian distribution.
-  - `sigma_factor`: Factor multiplied by the search range to determine sigma. When `sigma_factor=1.0`, sigma equals the full search range.
+Record constraint values with [`Trial.set_constraint`](https://optuna.readthedocs.io/en/v5.1.0/reference/generated/optuna.trial.Trial.html#optuna.trial.Trial.set_constraint). Both survival and crossover parent selection prefer feasible trials and then prefer smaller total violation among infeasible trials. HypE uses hypervolume contributions when truncating a front that does not fit in the population. Record the same constraints on the initial trials when warm-starting a constrained study.
 
 ## Installation
 
@@ -53,10 +45,11 @@ pip install -r https://hub.optuna.org/samplers/hype/requirements.txt
 
 ## Example
 
-Here is the code example comparing hypervolumes using the WFG1 function with NSGA-III.
+This example optimizes WFG1 with the constraint `x0 <= 1.5`.
 
 ```python
 import optuna
+from optuna.samplers.nsgaii import PolynomialMutation
 import optunahub
 
 n_objs = 4
@@ -67,24 +60,46 @@ n_trials = 1000
 wfg = optunahub.load_module("benchmarks/wfg")
 wfg1 = wfg.Problem(function_id=1, n_objectives=n_objs, dimension=10)
 
+
+def objective(trial: optuna.Trial):
+    values = wfg1(trial)
+    trial.set_constraint("x0_limit", trial.params["x0"] - 1.5)
+    return values
+
+
 mod = optunahub.load_module("samplers/hype")
-mutation = mod.PolynomialMutation()
+mutation = PolynomialMutation()
 crossover = optuna.samplers.nsgaii.SBXCrossover()
 
 sampler = mod.HypESampler(
-  population_size=population_size,
-  n_samples=4096,
-  hypervolume_method="auto",
-  mutation=mutation,
-  crossover=crossover,
-  seed=seed,
+    population_size=population_size,
+    n_samples=4096,
+    hypervolume_method="auto",
+    mutation=mutation,
+    crossover=crossover,
+    seed=seed,
 )
 study = optuna.create_study(
     sampler=sampler,
     study_name=f"{sampler.__class__.__name__}",
     directions=["minimize"] * n_objs,
 )
-study.optimize(wfg1, n_trials=n_trials)
+study.optimize(objective, n_trials=n_trials)
+```
+
+## Using an older Optuna version
+
+For Optuna v4 or v5.0, load the earlier sampler by pinning the registry commit with `ref`.
+
+```python
+import optunahub
+
+
+module = optunahub.load_module(
+    "samplers/hype",
+    ref="e08a2d588fdbeb70978ce5f20c62af0a5c32835a",
+)
+sampler = module.HypESampler()
 ```
 
 ## Reference

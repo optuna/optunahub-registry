@@ -1,40 +1,37 @@
 ---
 author: Hiroaki Natsume
 title: MOEA/D sampler
-description: Sampler using MOEA/D algorithm. MOEA/D stands for "Multi-Objective Evolutionary Algorithm based on Decomposition.
+description: A MOEA/D sampler that optimizes weighted subproblems by sharing solutions with neighbors. It supports constrained optimization and warm starts.
 tags: [Sampler, Multi-Objective Optimization, Evolutionary Algorithms]
-optuna_versions: [4.0.0]
+optuna_versions: [5.1.0]
 license: MIT License
 ---
 
 ## Abstract
 
-Sampler using MOEA/D algorithm. MOEA/D stands for "Multi-Objective Evolutionary Algorithm based on Decomposition.
+MOEA/D (Multi-Objective Evolutionary Algorithm based on Decomposition) solves a multi-objective problem as a collection of scalar subproblems. Each subproblem uses a weight vector to represent a different trade-off among the objectives. The sampler selects crossover parents from subproblems with nearby weights and compares their solutions when updating the representative for each subproblem.
 
-This sampler is specialized for multiobjective optimization. The objective function is internally decomposed into multiple single-objective subproblems to perform optimization.
+The weight vectors are evenly spaced for two objectives and generated from normalized Sobol points for more objectives. The sampler supports Tchebycheff, weighted-sum, and penalty-based boundary intersection (PBI) scalarization.
+
+When warm-starting from an existing study, completed trials are candidates for the initial parents. Once at least `population_size` trials are available, MOEA/D selects a parent for each weight vector by comparing total constraint violation and then the scalarized objective value.
 
 It may not work well with multi-threading. Check results carefully.
 
 ## APIs
 
-- `MOEADSampler(*, population_size = 100, n_neighbors = None, scalar_aggregation_func = "tchebycheff", mutation = None, mutation_prob = None, crossover = None, crossover_prob = 0.9, seed = None`
-  - `n_neighbors`: The number of the weight vectors in the neighborhood of each weight vector. The larger this value, the more weight is applied to the exploration.
-    - If None, `population_size // 10` is used
-  - `scalar_aggregation_func`: The scalar aggregation function to use. The default is `tchebycheff`. Other options is `weight_sum`.
-  - `mutation`: Mutation to be applied when creating child individual.
-    - If None, `UniformMutation` is selected. For categorical variables, it is always `UniformMutation`.
-  - `crossover`: Crossover to be applied when creating child individual.
-    - If None, `UniformCrossover(swapping_prob=0.5)` is selected.
-- The other arguments are the same as for Optuna's NSGA-II.
-- Supported mutation methods are listed below
-  - `UniformMutation()`
-    - This is a mutation method that uses a Uniform distribution for the distribution of the generated individuals.
-  - `PolynomialMutation(eta=20)`
-    - This is a mutation method that uses a Polynomial distribution for the distribution of the generated individuals.
-    - `eta`: Argument for the width of the distribution. The larger the value, the narrower the distribution. A value `eta ∈ [20, 100]` is adequate in most problems
-  - `GaussianMutation(sigma_factor=1/30)`
-    - This is a mutation method that uses a Gaussian distribution for the distribution of the generated individuals.
-    - `sigma_factor`: It is a factor that is multiplied by the sigma of the Gaussian distribution. When the `sigma_factor` is `1.0`, the sigma is the difference between the maximum and minimum of the search range for the target variable.
+`MOEADSampler(*, population_size=100, n_neighbors=None, scalar_aggregation_func=tchebycheff, mutation=None, mutation_prob=None, crossover=None, crossover_prob=0.9, seed=None)`
+
+- `n_neighbors` counts nearby weight vectors in addition to the subproblem itself. The default is `population_size // 10`, increased when necessary to provide enough parents for crossover.
+- `scalar_aggregation_func` accepts a callable with the signature `(weight_vector, trial, ideal_point, nadir_point) -> float`. Lower scores are preferred. The package exports `tchebycheff` (the default), `weighted_sum`, and `pbi(theta=5.0)`, which returns a PBI callable.
+- PBI scores normalized objective values as $d_1 + \theta d_2$, where $d_1$ is the distance along the weight direction and $d_2$ is the perpendicular distance. Its penalty coefficient `theta` must be positive and finite.
+- `mutation` accepts an Optuna `BaseMutation` instance. With `mutation=None`, Optuna resamples selected parameters independently. Selected categorical parameters are always resampled independently.
+- `crossover` accepts an Optuna `BaseCrossover` instance and defaults to `UniformCrossover(swapping_prob=0.5)`. Uniform crossover for categorical parameters uses a fixed swap probability of `0.5`.
+
+### Constraints
+
+Record constraint values with [`Trial.set_constraint`](https://optuna.readthedocs.io/en/v5.1.0/reference/generated/optuna.trial.Trial.html#optuna.trial.Trial.set_constraint). A trial is feasible when all constraint values are zero or less. Parent selection and neighborhood updates prefer feasible trials, then the trials with the smallest sum of positive violations. For equal violation, parent selection breaks ties randomly and neighborhood updates compare scalarized objective values.
+
+Record the same constraints on the initial trials when warm-starting a constrained study.
 
 ## Installation
 
@@ -52,11 +49,14 @@ pip install -r https://hub.optuna.org/samplers/moead/requirements.txt
 
 ```python
 import optuna
+from optuna.samplers.nsgaii import PolynomialMutation
 import optunahub
+
 
 def objective(trial: optuna.Trial) -> tuple[float, float]:
     x = trial.suggest_float("x", 0, 5)
     y = trial.suggest_float("y", 0, 3)
+    trial.set_constraint("sum_limit", x + y - 5)
 
     v0 = 4 * x**2 + 4 * y**2
     v1 = (x - 5) ** 2 + (y - 5) ** 2
@@ -66,12 +66,27 @@ def objective(trial: optuna.Trial) -> tuple[float, float]:
 mod = optunahub.load_module("samplers/moead")
 sampler = mod.MOEADSampler(
     population_size=100,
-    scalar_aggregation_func="tchebycheff",
+    scalar_aggregation_func=mod.pbi(theta=5.0),
     n_neighbors=20,
-    mutation=mod.PolynomialMutation(eta=20)
+    mutation=PolynomialMutation(eta=20),
 )
 study = optuna.create_study(sampler=sampler, directions=["minimize", "minimize"])
 study.optimize(objective, n_trials=1000)
+```
+
+## Using an older Optuna version
+
+For Optuna v4 or v5.0, load the earlier sampler by pinning the registry commit with `ref`.
+
+```python
+import optunahub
+
+
+module = optunahub.load_module(
+    "samplers/moead",
+    ref="e08a2d588fdbeb70978ce5f20c62af0a5c32835a",
+)
+sampler = module.MOEADSampler()
 ```
 
 ## Others

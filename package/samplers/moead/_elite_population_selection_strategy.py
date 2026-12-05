@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import numpy as np
 from optuna import Study
+from optuna.samplers.nsgaii._constraints_evaluation import _evaluate_penalty
+from optuna.samplers.nsgaii._constraints_evaluation import _validate_constraints
 from optuna.study import StudyDirection
+from optuna.study._constrained_optimization import _is_constrained_optimization
 from optuna.trial import FrozenTrial
 from scipy.spatial import cKDTree
 from scipy.stats import qmc
 
-from ._scalar_aggregation_func import tchebycheff
-from ._scalar_aggregation_func import weighted_sum
+from ._scalar_aggregation_func import ScalarAggregationFunc
 
 
 class MOEAdElitePopulationSelectionStrategy:
@@ -17,73 +19,88 @@ class MOEAdElitePopulationSelectionStrategy:
         seed: int | None,
         population_size: int,
         n_neighbors: int,
-        scalar_aggregation_func: str,
+        scalar_aggregation_func: ScalarAggregationFunc,
     ) -> None:
         self._seed = seed
         self._population_size = population_size
         self._n_neighbors = n_neighbors
-        self._weight_vectors = None
+        self._scalar_aggregation_func = scalar_aggregation_func
+        self._decomposition: tuple[np.ndarray, dict[int, list[int]]] | None = None
 
-        if scalar_aggregation_func == "tchebycheff":
-            self._scalar_aggregation_func = tchebycheff
-        elif scalar_aggregation_func == "weighted_sum":
-            self._scalar_aggregation_func = weighted_sum
-        else:
-            raise ValueError(
-                "`scalar_aggregation_func` must be one of 'weighted_sum', 'tchebycheff'."
-            )
+    def __call__(
+        self,
+        study: Study,
+        population: list[FrozenTrial],
+        parent_population: list[FrozenTrial],
+        *,
+        warm_start: bool = False,
+    ) -> list[FrozenTrial]:
+        trials = population + parent_population
+        _validate_constraints(trials, is_constrained=_is_constrained_optimization(trials))
+        if not parent_population and not warm_start:
+            return population[: self._population_size]
 
-    def __call__(self, study: Study, population: list[FrozenTrial]) -> list[FrozenTrial]:
-        if self._weight_vectors is None:
-            weight_vectors = self._generate_weight_vectors(
-                self._population_size, len(study.directions)
-            )
-            self._compute_neighborhoods(weight_vectors)
+        self._update_reference_point(study.directions, trials)
+        weight_vectors, neighborhoods = self._get_decomposition(len(study.directions))
+        if warm_start:
+            return self._select_initial_parents(population, weight_vectors)
+        return self._update_neighboring_solutions(
+            trials, len(population), weight_vectors, neighborhoods
+        )
 
-        if len(population) < self._population_size * 2:
-            return population
-
-        self._update_reference_point(study.directions, population)
-
-        if self._weight_vectors is not None:
-            return self._update_neighboring_solutions(population, self._weight_vectors)
-        else:
-            raise ValueError("Weight vectors are not generated.")
-
-    def _update_neighboring_solutions(
+    def _select_initial_parents(
         self, population: list[FrozenTrial], weight_vectors: np.ndarray
     ) -> list[FrozenTrial]:
-        elite_population: list[FrozenTrial] = []
-        offset = len(population) // 2
-
-        for id, neighbor_ids in self._neighbors.items():
-            id_old = offset + id
-            elite = population[id_old]
-            lambda_ = weight_vectors[id]
-
-            g_old = self._scalar_aggregation_func(
-                lambda_, population[id_old], self._reference_point, self._nadir_point
+        violations = _evaluate_penalty(population)
+        candidates = [population[i] for i in np.flatnonzero(violations == violations.min())]
+        return [
+            min(
+                candidates,
+                key=lambda trial: self._scalar_aggregation_func(
+                    weight_vector, trial, self._reference_point, self._nadir_point
+                ),
             )
-            for n_id in neighbor_ids:
-                # check new population
-                target_population = population[n_id]
-                g_new = self._scalar_aggregation_func(
-                    lambda_, target_population, self._reference_point, self._nadir_point
-                )
-                if g_new < g_old:
-                    elite = target_population
-                    g_old = g_new
+            for weight_vector in weight_vectors
+        ]
 
-                # check old population
-                target_population = population[n_id + offset]
-                g_new = self._scalar_aggregation_func(
-                    lambda_, target_population, self._reference_point, self._nadir_point
-                )
-                if g_new < g_old:
-                    elite = target_population
-                    g_old = g_new
+    def get_neighborhoods(self, n_objectives: int) -> dict[int, list[int]]:
+        return self._get_decomposition(n_objectives)[1]
 
-            elite_population.append(elite)
+    def _get_decomposition(self, n_objectives: int) -> tuple[np.ndarray, dict[int, list[int]]]:
+        if self._decomposition is None:
+            weights = self._generate_weight_vectors(self._population_size, n_objectives)
+            self._decomposition = weights, self._compute_neighborhoods(weights)
+        return self._decomposition
+
+    def _update_neighboring_solutions(
+        self,
+        trials: list[FrozenTrial],
+        n_children: int,
+        weight_vectors: np.ndarray,
+        neighborhoods: dict[int, list[int]],
+    ) -> list[FrozenTrial]:
+        children_by_subproblem: list[list[int]] = [[] for _ in range(self._population_size)]
+        for index, trial in enumerate(trials[:n_children]):
+            children_by_subproblem[trial.number % self._population_size].append(index)
+
+        violations = _evaluate_penalty(trials)
+        elite_population: list[FrozenTrial] = []
+        for subproblem, neighbors in neighborhoods.items():
+            weight_vector = weight_vectors[subproblem]
+            candidates = [n_children + subproblem]
+            for neighbor in neighbors:
+                candidates.extend(children_by_subproblem[neighbor])
+                candidates.append(n_children + neighbor)
+            selected = min(
+                candidates,
+                key=lambda index: (
+                    violations[index],
+                    self._scalar_aggregation_func(
+                        weight_vector, trials[index], self._reference_point, self._nadir_point
+                    ),
+                ),
+            )
+            elite_population.append(trials[selected])
 
         return elite_population
 
@@ -102,26 +119,24 @@ class MOEAdElitePopulationSelectionStrategy:
                 self._reference_point.append(np.max(target_values, axis=0))
                 self._nadir_point.append(np.min(target_values, axis=0))
 
-    # More uniform sequences generation method is better.
     def _generate_weight_vectors(self, n_vector: int, n_objective: int) -> np.ndarray:
         if n_objective == 2:
             x = np.linspace(0, 1, n_vector)
             y = 1 - x
-            self._weight_vectors = np.column_stack((x, y))
-        else:
-            sampler = qmc.Sobol(d=n_objective, scramble=True, optimization="lloyd")
-            sample = sampler.random_base2(m=int(np.ceil(np.log2(n_vector))))
-            vectors = sample[:n_vector]
-            self._weight_vectors = vectors / np.sum(vectors, axis=1, keepdims=True)
+            return np.column_stack((x, y))
 
-        return self._weight_vectors
+        # Direct Sobol sampling avoids the high-dimensional Lloyd tessellation.
+        sampler = qmc.Sobol(d=n_objective, scramble=True, seed=self._seed)
+        sample = sampler.random_base2(m=int(np.ceil(np.log2(n_vector))))[:n_vector]
+        totals = sample.sum(axis=1, keepdims=True)
+        return np.divide(
+            sample, totals, out=np.full_like(sample, 1 / n_objective), where=totals > 0
+        )
 
-    def _compute_neighborhoods(self, weight_vectors: np.ndarray) -> None:
-        self._neighbors: dict[int, list[int]] = {}
-
+    def _compute_neighborhoods(self, weight_vectors: np.ndarray) -> dict[int, list[int]]:
         tree = cKDTree(weight_vectors)
-        for i, weight_vector in enumerate(weight_vectors):
-            _, idx = tree.query(weight_vector, k=self._n_neighbors + 1)
-
-            # include itself, first element is itself
-            self._neighbors[i] = idx
+        _, indices = tree.query(weight_vectors, k=np.arange(1, self._n_neighbors + 2))
+        return {
+            subproblem: [subproblem, *[i for i in row if i != subproblem][: self._n_neighbors]]
+            for subproblem, row in enumerate(indices.tolist())
+        }

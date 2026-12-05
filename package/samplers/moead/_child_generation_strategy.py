@@ -1,193 +1,128 @@
 from __future__ import annotations
 
 from typing import Any
-from typing import Dict
-from typing import List
-from typing import Optional
-from typing import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
-from optuna import Study
 from optuna._transform import _SearchSpaceTransform
-from optuna.distributions import BaseDistribution
-from optuna.distributions import FloatDistribution
-from optuna.distributions import IntDistribution
-from optuna.samplers._lazy_random_state import LazyRandomState
+from optuna.samplers.nsgaii import BaseMutation
+from optuna.samplers.nsgaii._constraints_evaluation import _evaluate_penalty
 from optuna.samplers.nsgaii._crossover import _is_contained
+from optuna.samplers.nsgaii._crossover import _NUMERICAL_DISTRIBUTIONS
 from optuna.samplers.nsgaii._crossover import _try_crossover
-from optuna.samplers.nsgaii._crossovers._base import BaseCrossover
-from optuna.trial import FrozenTrial
-
-from ._mutation import perform_mutation
-from ._mutations._base import BaseMutation
+from optuna.samplers.nsgaii._mutation import perform_mutation
 
 
-_NUMERICAL_DISTRIBUTIONS = (
-    FloatDistribution,
-    IntDistribution,
-)
+if TYPE_CHECKING:
+    from optuna.distributions import BaseDistribution
+    from optuna.samplers._lazy_random_state import LazyRandomState
+    from optuna.samplers.nsgaii import BaseCrossover
+    from optuna.study import Study
+    from optuna.trial import FrozenTrial
 
 
 class MOEAdChildGenerationStrategy:
-    """Generate a child parameter from the given parent population by MOEA/D algorithm.
-    Args:
-        study:
-            Target study object.
-        search_space:
-            A dictionary containing the parameter names and parameter's distributions.
-        parent_population:
-            A list of trials that are selected as parent population.
-    Returns:
-        A dictionary containing the parameter names and parameter's values.
-    """
+    """Generate offspring using a MOEA/D neighborhood and Optuna's operators."""
 
     def __init__(
         self,
         *,
-        mutation: BaseMutation | None = None,
-        mutation_prob: float | None = None,
+        mutation: BaseMutation | None,
+        mutation_prob: float | None,
         crossover: BaseCrossover,
         crossover_prob: float,
-        swapping_prob: float,
         rng: LazyRandomState,
     ) -> None:
         if not (mutation_prob is None or 0.0 <= mutation_prob <= 1.0):
             raise ValueError(
                 "`mutation_prob` must be None or a float value within the range [0.0, 1.0]."
             )
-
         if not (0.0 <= crossover_prob <= 1.0):
             raise ValueError("`crossover_prob` must be a float value within the range [0.0, 1.0].")
-
-        if not (0.0 <= swapping_prob <= 1.0):
-            raise ValueError("`swapping_prob` must be a float value within the range [0.0, 1.0].")
-
-        if not isinstance(crossover, BaseCrossover):
-            raise ValueError(
-                f"'{crossover}' is not a valid crossover."
-                " For valid crossovers see"
-                " https://optuna.readthedocs.io/en/stable/reference/samplers.html."
-            )
+        if mutation is not None and not isinstance(mutation, BaseMutation):
+            raise ValueError(f"'{mutation}' is not a valid mutation.")
 
         self._crossover_prob = crossover_prob
         self._mutation_prob = mutation_prob
-        self._swapping_prob = swapping_prob
         self._mutation = mutation
         self._crossover = crossover
         self._rng = rng
-        self._subproblem_id = 0
 
     def __call__(
         self,
         study: Study,
         search_space: dict[str, BaseDistribution],
         parent_population: list[FrozenTrial],
-        neighbors: dict[int, list[int]],
+        neighbor_indices: list[int],
     ) -> dict[str, Any]:
-        """Generate a child parameter from the given parent population by MOEA/D algorithm.
-        Args:
-            study:
-                Target study object.
-            search_space:
-                A dictionary containing the parameter names and parameter's distributions.
-            parent_population:
-                A list of trials that are selected as parent population.
-            neighbors:
-                A dictionary containing the subproblem id and its neighboring subproblems.
-        Returns:
-            A dictionary containing the parameter names and parameter's values.
-        """
-        # TODO: this implementation might have unexpected behavior in the case of multi-threading.
-        subproblem_parent_population = [
-            parent_population[i] for i in neighbors[self._subproblem_id]
-        ]
-
-        # We choose a child based on the specified crossover method.
-        if self._rng.rng.rand() < self._crossover_prob:
-            child_params = self._perform_crossover(
-                self._crossover,
-                study,
-                subproblem_parent_population,
-                search_space,
-                self._rng.rng,
-                self._swapping_prob,
-            )
+        rng = self._rng.rng
+        if rng.rand() < self._crossover_prob:
+            neighborhood = [parent_population[i] for i in neighbor_indices]
+            child_params = self._cross_neighbors(study, search_space, neighborhood)
         else:
-            parent_population_size = len(parent_population)
-            parent_params = parent_population[self._rng.rng.choice(parent_population_size)].params
-            child_params = {name: parent_params[name] for name in search_space.keys()}
+            violations = _evaluate_penalty(parent_population)
+            candidates = np.flatnonzero(violations == violations.min())
+            parent = parent_population[rng.choice(candidates)]
+            child_params = {name: parent.params[name] for name in search_space}
 
-        n_params = len(child_params)
-        if self._mutation_prob is None:
-            mutation_prob = 1.0 / max(1.0, n_params)
-        else:
-            mutation_prob = self._mutation_prob
+        mutation_prob = self._mutation_prob
+        if mutation_prob is None:
+            mutation_prob = 1.0 / max(1, len(child_params))
 
         params = {}
-        for param_name in child_params.keys():
-            if self._rng.rng.rand() >= mutation_prob:
-                params[param_name] = child_params[param_name]
+        for name, value in child_params.items():
+            if rng.rand() >= mutation_prob:
+                params[name] = value
             elif self._mutation is not None:
-                mutation_value = perform_mutation(
-                    self._mutation,
-                    self._rng.rng,
-                    search_space[param_name],
-                    child_params[param_name],
-                )
-                if mutation_value is not None:
-                    params[param_name] = mutation_value
-
-        self._subproblem_id += 1
-        if self._subproblem_id >= len(neighbors):
-            self._subproblem_id = 0
+                mutated = perform_mutation(self._mutation, rng, study, search_space[name], value)
+                if mutated is not None:
+                    params[name] = mutated
         return params
 
-    def _perform_crossover(
+    def _cross_neighbors(
         self,
-        crossover: BaseCrossover,
         study: Study,
-        parent_population: Sequence[FrozenTrial],
-        search_space: Dict[str, BaseDistribution],
-        rng: np.random.RandomState,
-        swapping_prob: float,
-    ) -> Dict[str, Any]:
-        numerical_search_space: Dict[str, BaseDistribution] = {}
-        categorical_search_space: Dict[str, BaseDistribution] = {}
-        for key, value in search_space.items():
-            if isinstance(value, _NUMERICAL_DISTRIBUTIONS):
-                numerical_search_space[key] = value
+        search_space: dict[str, BaseDistribution],
+        neighborhood: list[FrozenTrial],
+    ) -> dict[str, Any]:
+        numerical_space: dict[str, BaseDistribution] = {}
+        categorical_space = {}
+        for name, distribution in search_space.items():
+            if isinstance(distribution, _NUMERICAL_DISTRIBUTIONS):
+                numerical_space[name] = distribution
             else:
-                categorical_search_space[key] = value
+                categorical_space[name] = distribution
+        transform = _SearchSpaceTransform(numerical_space) if numerical_space else None
+        violations = _evaluate_penalty(neighborhood)
+        rng = self._rng.rng
 
-        numerical_transform: Optional[_SearchSpaceTransform] = None
-        if len(numerical_search_space) != 0:
-            numerical_transform = _SearchSpaceTransform(numerical_search_space)
-
-        while True:  # Repeat while parameters lie outside search space boundaries.
-            parents = self._select_parents(crossover, parent_population, rng)
+        while True:
+            parents = self._select_parents(neighborhood, violations)
             child_params = _try_crossover(
                 parents,
-                crossover,
+                self._crossover,
                 study,
                 rng,
-                swapping_prob,
-                categorical_search_space,
-                numerical_search_space,
-                numerical_transform,
+                swapping_prob=0.5,
+                categorical_search_space=categorical_space,
+                numerical_search_space=numerical_space,
+                numerical_transform=transform,
             )
-
             if _is_contained(child_params, search_space):
-                break
-
-        return child_params
+                return child_params
 
     def _select_parents(
-        self,
-        crossover: BaseCrossover,
-        parent_population: Sequence[FrozenTrial],
-        rng: np.random.RandomState,
-    ) -> List[FrozenTrial]:
-        parents: List[FrozenTrial] = rng.choice(
-            np.array(parent_population), crossover.n_parents, replace=False
-        ).tolist()
-        return parents
+        self, neighborhood: list[FrozenTrial], violations: np.ndarray
+    ) -> list[FrozenTrial]:
+        rng = self._rng.rng
+        n_parents = self._crossover.n_parents
+        if np.all(violations == violations[0]):
+            indices = rng.choice(len(neighborhood), n_parents, replace=False)
+        else:
+            shuffled = rng.permutation(len(neighborhood))
+            # Break equal-violation ties randomly and randomize the order passed to crossover.
+            by_violation = np.argsort(violations[shuffled], kind="stable")
+            indices = shuffled[by_violation[:n_parents]]
+            rng.shuffle(indices)
+        # Several subproblems can hold the same trial, so sample neighborhood slots.
+        return [neighborhood[i] for i in indices]

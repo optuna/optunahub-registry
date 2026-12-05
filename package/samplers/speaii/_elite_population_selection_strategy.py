@@ -4,13 +4,15 @@ import math
 from typing import TYPE_CHECKING
 
 import numpy as np
+from optuna.samplers.nsgaii._constraints_evaluation import _constrained_dominates
+from optuna.samplers.nsgaii._constraints_evaluation import _validate_constraints
+from optuna.study._constrained_optimization import _is_constrained_optimization
 from optuna.study._multi_objective import _dominates
-from optuna.trial import FrozenTrial
-from optuna.trial import TrialState
 
 
 if TYPE_CHECKING:
     from optuna.study import Study
+    from optuna.trial import FrozenTrial
 
 
 class SPEAIIElitePopulationSelectionStrategy:
@@ -20,8 +22,6 @@ class SPEAIIElitePopulationSelectionStrategy:
         population_size: int,
         archive_size: int,
     ) -> None:
-        if population_size < 2:
-            raise ValueError("`population_size` must be greater than or equal to 2.")
         self._population_size = population_size
         self._archive_size = archive_size
 
@@ -30,10 +30,8 @@ class SPEAIIElitePopulationSelectionStrategy:
         study: Study,
         population: list[FrozenTrial],
     ) -> list[FrozenTrial]:
-        archive: list[FrozenTrial] = []
         fitness_values = self._calculate_fitness(study, population)
-        archive = self._environmental_selection(population, fitness_values)
-        return archive
+        return self._environmental_selection(population, fitness_values)
 
     def _calculate_fitness(
         self,
@@ -59,38 +57,20 @@ class SPEAIIElitePopulationSelectionStrategy:
         if n_trials == 0:
             return np.array([])
 
-        strength = self._calculate_strength(study, trials)
-        raw_fitness = self._calculate_raw_fitness(study, trials, strength)
-        density = self._calculate_density(trials)
+        is_constrained = _is_constrained_optimization(trials)
+        _validate_constraints(trials, is_constrained=is_constrained)
+        dominates = _constrained_dominates if is_constrained else _dominates
+        directions = study.directions
+        dominance = np.zeros((n_trials, n_trials), dtype=bool)
+        for i, trial in enumerate(trials):
+            for j in range(i + 1, n_trials):
+                other = trials[j]
+                dominance[i, j] = dominates(trial, other, directions)
+                dominance[j, i] = dominates(other, trial, directions)
 
-        fitness = raw_fitness + density
-        return fitness
-
-    def _calculate_strength(self, study: Study, trials: list[FrozenTrial]) -> np.ndarray:
-        """
-        Strength S(i) = number of individuals dominated by i
-        """
-        n_trials = len(trials)
-        strength = np.zeros(n_trials)
-        for i in range(n_trials):
-            for j in range(n_trials):
-                if i != j and _dominates(trials[i], trials[j], study.directions):
-                    strength[i] += 1
-        return strength
-
-    def _calculate_raw_fitness(
-        self, study: Study, trials: list[FrozenTrial], strength: np.ndarray
-    ) -> np.ndarray:
-        """
-        Raw fitness R(i) = sum of strength values of all dominators
-        """
-        n_trials = len(trials)
-        raw_fitness = np.zeros(n_trials)
-        for i in range(n_trials):
-            for j in range(n_trials):
-                if i != j and _dominates(trials[j], trials[i], study.directions):
-                    raw_fitness[i] += strength[j]
-        return raw_fitness
+        strength = dominance.sum(axis=1)
+        raw_fitness = strength @ dominance
+        return raw_fitness + self._calculate_density(trials)
 
     def _calculate_distance_matrix(self, values_matrix: np.ndarray) -> np.ndarray:
         """Calculate pairwise Euclidean distance matrix efficiently using broadcasting.
@@ -101,7 +81,12 @@ class SPEAIIElitePopulationSelectionStrategy:
         Returns:
             Distance matrix of shape (n_trials, n_trials).
         """
-        diff = values_matrix[:, np.newaxis, :] - values_matrix[np.newaxis, :, :]
+        n_trials, n_objectives = values_matrix.shape
+        left = values_matrix[:, np.newaxis, :]
+        right = values_matrix[np.newaxis, :, :]
+        # Equal values have zero distance, including matching infinities.
+        diff = np.zeros((n_trials, n_trials, n_objectives))
+        np.subtract(left, right, out=diff, where=left != right)
         distances = np.sqrt(np.sum(diff**2, axis=2))
         return distances
 
@@ -141,7 +126,6 @@ class SPEAIIElitePopulationSelectionStrategy:
         3. If archive individuals > archive_size: truncate using archive truncation operator
 
         Args:
-            study: Optuna study object.
             trials: All trials.
             fitness: Fitness values for all trials.
 
@@ -219,34 +203,3 @@ class SPEAIIElitePopulationSelectionStrategy:
             remaining.pop(remove_idx)
 
         return remaining
-
-    def _get_archive_from_study(
-        self,
-        study: Study,
-        generation: int,
-    ) -> list[FrozenTrial]:
-        """Retrieve the archive from a specific generation stored in study attributes.
-
-        Args:
-            study: Optuna study object.
-            generation: Generation number.
-
-        Returns:
-            List of trials in the archive for the specified generation.
-        """
-        archive_key = f"spea2:archive:generation_{generation}"
-        trial_numbers = study.user_attrs.get(archive_key, [])
-
-        if not trial_numbers:
-            return []
-
-        # Get trials by their trial numbers
-        all_trials = study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,))
-        trial_dict = {t.number: t for t in all_trials}
-
-        archive = []
-        for number in trial_numbers:
-            if number in trial_dict:
-                archive.append(trial_dict[number])
-
-        return archive

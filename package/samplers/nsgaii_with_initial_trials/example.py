@@ -1,4 +1,5 @@
 import optuna
+from optuna.samplers.nsgaii import PolynomialMutation
 import optunahub
 
 
@@ -11,7 +12,7 @@ def objective(trial: optuna.Trial) -> tuple[float, float]:
 
 
 storage = optuna.storages.InMemoryStorage()
-# Sampling 0 generation using enqueueing & qmc sampler
+# Evaluate the initial population with an enqueued point and the QMC sampler.
 study = optuna.create_study(
     directions=["minimize", "minimize"],
     sampler=optuna.samplers.QMCSampler(seed=42),
@@ -26,12 +27,11 @@ study.enqueue_trial(
 )
 study.optimize(objective, n_trials=128)
 
-# Using previous sampling results as the initial generation,
-# sampled by NSGAII.
+# Continue optimization with the completed trials as the initial population.
 module = optunahub.load_module(
     "samplers/nsgaii_with_initial_trials",
 )
-mutation = module.PolynomialMutation(eta=20)
+mutation = PolynomialMutation(eta=20)
 sampler = module.NSGAIIwITSampler(population_size=25, seed=42, mutation=mutation)
 
 study = optuna.create_study(
