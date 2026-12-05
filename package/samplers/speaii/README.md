@@ -1,9 +1,9 @@
 ---
 author: Hiroaki Natsume
 title: SPEAII sampler
-description: Sampler using SPEA-II algorithm, a multi-objective evolutionary algorithm that maintains an external archive of non-dominated solutions. It supports custom mutation methods and warm-start optimization.
+description: SPEA-II sampler with constraints and warm-start support.
 tags: [Sampler, Multi-Objective, Warmstart, GA]
-optuna_versions: [4.5.0]
+optuna_versions: [5.1.0]
 license: MIT License
 ---
 
@@ -11,37 +11,31 @@ license: MIT License
 
 SPEA-II (Strength Pareto Evolutionary Algorithm 2) is an improved multi-objective evolutionary algorithm that differs from NSGA-II in its selection mechanism. While NSGA-II uses non-dominated sorting and crowding distance, SPEA-II maintains an external archive to preserve elite non-dominated solutions and uses a fine-grained fitness assignment strategy based on the strength of domination.
 
-Note that when using warm-start with existing trials, the initial generation may not support concurrent sampling. After the initial generation, the implementation follows standard evolutionary algorithm parallelization.
+SPEAIISampler uses Optuna 5.1 or later for generation tracking, crossover, and mutation. To warm-start, load an existing study with SPEAIISampler. Its completed trials are candidates for the initial archive, and parent selection begins when the initial population reaches `population_size`.
 
 ## APIs
 
 - `SPEAIISampler(*, population_size=50, archive_size=None, mutation=None, mutation_prob=None, crossover=None, crossover_prob=0.9, seed=None)`
-  - `archive_size`: Size of the external archive that stores elite non-dominated solutions. The archive is used in the SPEA-II selection process to maintain diversity and quality of the Pareto front. If `None`, it defaults to `population_size`.
-  - `mutation`: Mutation to be applied when creating child individual. If `None`, `UniformMutation` is selected.
-    - For categorical variables, it is always `UniformMutation`.
-  - The other arguments are the same as for Optuna's NSGA-II.
+  - `archive_size` sets the size of the external archive and defaults to `population_size`. It must be at least the number of parents required by the crossover operator.
+  - Pass an Optuna `BaseMutation` instance as `mutation` to mutate selected numerical parameters. With `mutation=None`, Optuna resamples selected parameters independently. Selected categorical parameters are always resampled independently.
+  - See the [Optuna NSGAIISampler reference](https://optuna.readthedocs.io/en/v5.1.0/reference/samplers/generated/optuna.samplers.NSGAIISampler.html) for the other arguments.
 
-### Supported Mutation Methods
+### Constraints
 
-- `UniformMutation()`
-  - Mutation using a uniform distribution for generating new values.
-- `PolynomialMutation(eta=20)`
-  - Mutation using a polynomial distribution.
-  - `eta`: Distribution index. Larger values produce narrower distributions. Recommended range: `eta in [20, 100]`.
-- `GaussianMutation(sigma_factor=1/30)`
-  - Mutation using a Gaussian distribution.
-  - `sigma_factor`: Factor multiplied by the search range to determine sigma. When `sigma_factor=1.0`, sigma equals the full search range.
+Record constraint values with [`Trial.set_constraint`](https://optuna.readthedocs.io/en/v5.1.0/reference/generated/optuna.trial.Trial.html#optuna.trial.Trial.set_constraint) in the objective. A trial is feasible if all its constraint values are zero or less. Both archive selection and crossover tournaments prefer feasible trials and then prefer smaller total violation among infeasible trials. Record the same constraints on the initial trials when warm-starting a constrained study.
 
 ## Example
 
 ```python
 import optuna
+from optuna.samplers.nsgaii import PolynomialMutation
 import optunahub
 
 
 def objective(trial: optuna.Trial) -> tuple[float, float]:
     x = trial.suggest_float("x", 0, 5)
     y = trial.suggest_float("y", 0, 3)
+    trial.set_constraint("sum_limit", x + y - 5)
     v0 = 4 * x**2 + 4 * y**2
     v1 = (x - 5) ** 2 + (y - 5) ** 2
     return v0, v1
@@ -50,7 +44,7 @@ def objective(trial: optuna.Trial) -> tuple[float, float]:
 module = optunahub.load_module(
     "samplers/speaii",
 )
-mutation = module.PolynomialMutation(eta=20)
+mutation = PolynomialMutation(eta=20)
 sampler = module.SPEAIISampler(population_size=50, archive_size=50, mutation=mutation)
 
 study = optuna.create_study(
@@ -62,9 +56,21 @@ study.optimize(objective, n_trials=1000)
 optuna.visualization.plot_pareto_front(study).show()
 ```
 
-### Reference
+## Optuna v4
 
-- SPEA-II
-  - Zitzler, Eckart., Laumanns, Marco., & Thiele, Lothar. (2001). SPEA2: Improving the Strength Pareto Evolutionary Algorithm. TIK-Report, 103.
-- Mutation
-  - Deb, Kalyanmoy., & Deb, Debayan. (2014). Analysing Mutation Schemes for Real-parameter Genetic Algorithms. International Journal of Artificial Intelligence and Soft Computing, 4(1), 1-28.
+For Optuna v4, pin the registry commit using `ref`.
+
+```python
+import optunahub
+
+
+module = optunahub.load_module(
+    "samplers/speaii",
+    ref="e08a2d588fdbeb70978ce5f20c62af0a5c32835a",
+)
+sampler = module.SPEAIISampler()
+```
+
+## Reference
+
+Zitzler, E., Laumanns, M., and Thiele, L. (2001). [SPEA2: Improving the Strength Pareto Evolutionary Algorithm](https://www.research-collection.ethz.ch/items/f42ec779-578b-4233-82d6-4034fa9a44f4). TIK Report 103.
