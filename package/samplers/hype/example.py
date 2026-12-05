@@ -1,4 +1,5 @@
 import optuna
+from optuna.samplers.nsgaii import PolynomialMutation
 import optunahub
 
 
@@ -11,7 +12,7 @@ wfg = optunahub.load_module("benchmarks/wfg")
 wfg1 = wfg.Problem(function_id=1, n_objectives=n_objs, dimension=10)
 
 mod = optunahub.load_module("samplers/hype")
-mutation = mod.PolynomialMutation()
+mutation = PolynomialMutation()
 crossover = optuna.samplers.nsgaii.SBXCrossover()
 
 samplers = [
