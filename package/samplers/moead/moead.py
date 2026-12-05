@@ -9,6 +9,7 @@ from optuna.samplers._lazy_random_state import LazyRandomState
 from optuna.samplers.nsgaii import BaseCrossover
 from optuna.samplers.nsgaii import UniformCrossover
 from optuna.search_space import IntersectionSearchSpace
+from optuna.trial import TrialState
 
 from ._child_generation_strategy import MOEAdChildGenerationStrategy
 from ._elite_population_selection_strategy import MOEAdElitePopulationSelectionStrategy
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 
 
 class MOEADSampler(BaseGASampler):
-    """Multi-objective sampler using MOEA/D and Optuna's genetic operators."""
+    """Multi-objective sampler using MOEA/D with warm-start support."""
 
     def __init__(
         self,
@@ -179,10 +180,57 @@ class MOEADSampler(BaseGASampler):
             search_space[name] = distribution
         return search_space
 
+    def get_trial_generation(self, study: Study, trial: FrozenTrial) -> int:
+        generation_key = self._get_generation_key()
+        generation = trial.system_attrs.get(generation_key)
+        if generation is not None:
+            return generation
+
+        population_size = self.population_size
+        assert population_size is not None
+        if self._cached_generation == 0:
+            trials = self._sync_generation_cache(study)
+            # Other samplers' completed trials can fill generation zero.
+            if (
+                self._cached_generation == 0
+                and len(trials) >= population_size
+                and len(self._get_initial_population(trials)) >= population_size
+            ):
+                study._storage.set_trial_system_attr(trial._trial_id, generation_key, 1)
+                return 1
+
+        return super().get_trial_generation(study, trial)
+
+    def get_population(self, study: Study, generation: int) -> list[FrozenTrial]:
+        if generation != 0:
+            return super().get_population(study, generation)
+
+        trials = study._get_trials(deepcopy=False, use_cache=True)
+        return self._get_initial_population(trials)
+
+    def _get_initial_population(self, trials: list[FrozenTrial]) -> list[FrozenTrial]:
+        generation_key = self._get_generation_key()
+        return [
+            trial
+            for trial in trials
+            if trial.state == TrialState.COMPLETE
+            and trial.system_attrs.get(generation_key, 0) == 0
+        ]
+
     def select_parent(self, study: Study, generation: int) -> list[FrozenTrial]:
         population = self.get_population(study, generation - 1)
         previous_parents = self.get_parent_population(study, generation - 1)
-        return self._elite_population_selection_strategy(study, population, previous_parents)
+        generation_key = self._get_generation_key()
+        population_size = self.population_size
+        assert population_size is not None
+        warm_start = (
+            generation == 1
+            and len(population) >= population_size
+            and any(generation_key not in trial.system_attrs for trial in population)
+        )
+        return self._elite_population_selection_strategy(
+            study, population, previous_parents, warm_start=warm_start
+        )
 
     def get_parent_population(self, study: Study, generation: int) -> list[FrozenTrial]:
         if generation == 0:
@@ -193,9 +241,10 @@ class MOEADSampler(BaseGASampler):
         parent_ids = attrs.get(cache_key)
         if parent_ids is None:
             parents = self.select_parent(study, generation)
-            study._storage.set_study_system_attr(
-                study._study_id, cache_key, [trial._trial_id for trial in parents]
-            )
+            if len(parents) == self.population_size:
+                study._storage.set_study_system_attr(
+                    study._study_id, cache_key, [trial._trial_id for trial in parents]
+                )
             return parents
 
         trials = study._get_trials(deepcopy=False, use_cache=True)

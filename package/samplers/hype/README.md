@@ -1,7 +1,7 @@
 ---
 author: Hiroaki Natsume
 title: HypE Sampler
-description: HypE sampler with constraints and warm-start support.
+description: A HypE sampler for many-objective optimization that estimates hypervolume contributions with Sobol sampling. It supports constraints and warm starts.
 tags: [Sampler, Multi-Objective, Many-Objective, GA, Warmstart]
 optuna_versions: [5.1.0]
 license: MIT License
@@ -9,13 +9,11 @@ license: MIT License
 
 ## Abstract
 
-HypE (Hypervolume Estimation Algorithm) is a fast hypervolume-based evolutionary algorithm designed for many-objective optimization problems.
+HypE (Hypervolume Estimation Algorithm) is a hypervolume-based evolutionary algorithm designed for many-objective optimization. The sampler ranks trials by dominance, accounting for constraints when specified, and fills the next population starting with the highest-ranked front. When a front is too large to fit, it repeatedly removes the trial with the smallest hypervolume contribution until the front fits.
 
-Unlike traditional hypervolume-based methods that become computationally expensive with increasing objectives, HypE uses Monte Carlo sampling to efficiently estimate hypervolume contributions.
+Exact hypervolume calculations can become costly as the number of objectives grows. By default, HypESampler computes contributions exactly for up to three objectives and estimates them with Sobol quasi-Monte Carlo sampling for more objectives.
 
-It employs a greedy selection strategy that preferentially retains individuals with higher hypervolume contributions, enabling effective convergence toward the Pareto front.
-
-HypESampler uses Optuna 5.1 or a later 5.x release for generation tracking, crossover, and mutation. To warm-start, load an existing study with HypESampler. Its completed trials are candidates for the initial population, and parent selection begins when the population reaches `population_size`.
+When warm-starting from an existing study, completed trials are candidates for the initial population. Parent selection begins when that population reaches `population_size`.
 
 ## APIs
 

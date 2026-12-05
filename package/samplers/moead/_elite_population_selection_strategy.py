@@ -28,18 +28,40 @@ class MOEAdElitePopulationSelectionStrategy:
         self._decomposition: tuple[np.ndarray, dict[int, list[int]]] | None = None
 
     def __call__(
-        self, study: Study, population: list[FrozenTrial], parent_population: list[FrozenTrial]
+        self,
+        study: Study,
+        population: list[FrozenTrial],
+        parent_population: list[FrozenTrial],
+        *,
+        warm_start: bool = False,
     ) -> list[FrozenTrial]:
         trials = population + parent_population
         _validate_constraints(trials, is_constrained=_is_constrained_optimization(trials))
-        if not parent_population:
+        if not parent_population and not warm_start:
             return population[: self._population_size]
 
         self._update_reference_point(study.directions, trials)
         weight_vectors, neighborhoods = self._get_decomposition(len(study.directions))
+        if warm_start:
+            return self._select_initial_parents(population, weight_vectors)
         return self._update_neighboring_solutions(
             trials, len(population), weight_vectors, neighborhoods
         )
+
+    def _select_initial_parents(
+        self, population: list[FrozenTrial], weight_vectors: np.ndarray
+    ) -> list[FrozenTrial]:
+        violations = _evaluate_penalty(population)
+        candidates = [population[i] for i in np.flatnonzero(violations == violations.min())]
+        return [
+            min(
+                candidates,
+                key=lambda trial: self._scalar_aggregation_func(
+                    weight_vector, trial, self._reference_point, self._nadir_point
+                ),
+            )
+            for weight_vector in weight_vectors
+        ]
 
     def get_neighborhoods(self, n_objectives: int) -> dict[int, list[int]]:
         return self._get_decomposition(n_objectives)[1]

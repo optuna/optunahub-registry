@@ -1,7 +1,7 @@
 ---
 author: Hiroaki Natsume
 title: MOEA/D sampler
-description: MOEA/D sampler with constraint support.
+description: A MOEA/D sampler that optimizes weighted subproblems by sharing solutions with neighbors. It supports constrained optimization and warm starts.
 tags: [Sampler, Multi-Objective Optimization, Evolutionary Algorithms]
 optuna_versions: [5.1.0]
 license: MIT License
@@ -9,7 +9,11 @@ license: MIT License
 
 ## Abstract
 
-MOEA/D decomposes a multi-objective problem into scalar subproblems. It selects crossover parents and updates solutions within neighborhoods of nearby weight vectors. The weights are evenly spaced for two objectives and generated from normalized Sobol points for more objectives. Generation tracking, crossover, and mutation use Optuna 5.1 or a later 5.x release.
+MOEA/D (Multi-Objective Evolutionary Algorithm based on Decomposition) solves a multi-objective problem as a collection of scalar subproblems. Each subproblem uses a weight vector to represent a different trade-off among the objectives. The sampler selects crossover parents from subproblems with nearby weights and compares their solutions when updating the representative for each subproblem.
+
+The weight vectors are evenly spaced for two objectives and generated from normalized Sobol points for more objectives. The sampler supports Tchebycheff, weighted-sum, and penalty-based boundary intersection (PBI) scalarization.
+
+When warm-starting from an existing study, completed trials are candidates for the initial parents. Once at least `population_size` trials are available, MOEA/D selects a parent for each weight vector by comparing total constraint violation and then the scalarized objective value.
 
 It may not work well with multi-threading. Check results carefully.
 
@@ -26,6 +30,8 @@ It may not work well with multi-threading. Check results carefully.
 ### Constraints
 
 Record constraint values with [`Trial.set_constraint`](https://optuna.readthedocs.io/en/v5.1.0/reference/generated/optuna.trial.Trial.html#optuna.trial.Trial.set_constraint). A trial is feasible when all constraint values are zero or less. Parent selection and neighborhood updates prefer feasible trials, then the trials with the smallest sum of positive violations. For equal violation, parent selection breaks ties randomly and neighborhood updates compare scalarized objective values.
+
+Record the same constraints on the initial trials when warm-starting a constrained study.
 
 ## Installation
 

@@ -1,7 +1,7 @@
 ---
 author: Hiroaki Natsume
 title: NSGAII sampler with Initial Trials
-description: NSGA-II sampler with warm-start support.
+description: An NSGA-II sampler that warm-starts from completed trials in an existing study and uses nondominated sorting and crowding distance to select survivors.
 tags: [Sampler, Multi-Objective, GA, Warmstart]
 optuna_versions: [5.1.0]
 license: MIT License
@@ -9,13 +9,11 @@ license: MIT License
 
 ## Abstract
 
-NSGAIIwIT supports warm-starting NSGA-II with results from an existing study. Completed trials from any sampler are candidates for the first parent population.
+NSGAIIwIT extends Optuna's NSGA-II sampler so a run can start from a study optimized with another sampler. Completed trials are candidates for the first parent population, so NSGA-II can build on promising solutions from earlier objective evaluations.
 
-The initial population consists of completed trials with generation zero or no NSGAIIwIT generation assigned. When the initial population reaches `population_size`, the next trial can use the selected parents. With parallel optimization, the initial population can exceed `population_size` while workers finish their trials.
+The initial population includes completed trials assigned to generation zero and those with no NSGAIIwIT generation assigned. If fewer than `population_size` trials are available, new evaluations fill the initial population. Once it reaches that size, subsequent trials can use the selected parents. With parallel optimization, trials already in progress can make the initial population larger than `population_size`.
 
-Optuna 5.1 or a later 5.x release is required. The sampler uses Optuna's generation tracking after the initial population, and runs crossover and mutation with Optuna's operators.
-
-Parent tournaments and elite selection follow Optuna's NSGA-II. Optuna uses dominance in parent tournaments and crowding distance in elite selection.
+After initialization, parent tournaments use dominance to choose individuals for crossover. Survivor selection uses nondominated sorting and crowding distance to retain competitive solutions and maintain diversity. For constrained studies, dominance comparisons favor feasible solutions and prefer smaller total violations among infeasible solutions.
 
 ## APIs
 

@@ -1,7 +1,7 @@
 ---
 author: Hiroaki Natsume
 title: SPEAII sampler
-description: SPEA-II sampler with constraints and warm-start support.
+description: A SPEA-II sampler that maintains an archive of nondominated solutions using dominance strength and objective-space density. It supports constrained optimization and warm starts from completed trials.
 tags: [Sampler, Multi-Objective, Warmstart, GA]
 optuna_versions: [5.1.0]
 license: MIT License
@@ -9,9 +9,11 @@ license: MIT License
 
 ## Abstract
 
-SPEA-II (Strength Pareto Evolutionary Algorithm 2) is an improved multi-objective evolutionary algorithm that differs from NSGA-II in its selection mechanism. While NSGA-II uses non-dominated sorting and crowding distance, SPEA-II maintains an external archive to preserve elite non-dominated solutions and uses a fine-grained fitness assignment strategy based on the strength of domination.
+SPEA-II (Strength Pareto Evolutionary Algorithm 2) maintains an external archive of solutions to use as parents for future generations. Its fitness measure combines dominance strength with an estimate of local density in objective space.
 
-SPEAIISampler uses Optuna 5.1 or a later 5.x release for generation tracking, crossover, and mutation. To warm-start, load an existing study with SPEAIISampler. Its completed trials are candidates for the initial archive, and parent selection begins when the initial population reaches `population_size`.
+An individual's strength is the number of solutions it dominates. SPEA-II uses the strengths of the individuals that dominate a solution to calculate its raw fitness. The archive first retains nondominated solutions. It fills unused slots by fitness or removes solutions from crowded regions when it exceeds `archive_size`. In constrained optimization, dominance comparisons prioritize feasibility and smaller total constraint violations.
+
+When warm-starting from an existing study, completed trials are eligible for the initial archive. Parent selection begins when the initial population reaches `population_size`. In parallel runs, trials already in progress can increase the size of the initial population.
 
 ## APIs
 
