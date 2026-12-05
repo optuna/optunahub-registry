@@ -13,7 +13,7 @@ NSGAIIwIT supports warm-starting NSGA-II with results from an existing study. Co
 
 The initial population consists of completed trials with generation zero or no NSGAIIwIT generation assigned. When the initial population reaches `population_size`, the next trial can use the selected parents. With parallel optimization, the initial population can exceed `population_size` while workers finish their trials.
 
-Optuna 5.1 or later is required. The sampler uses Optuna's generation tracking after the initial population, and runs crossover and mutation with Optuna's operators.
+Optuna 5.1 or a later 5.x release is required. The sampler uses Optuna's generation tracking after the initial population, and runs crossover and mutation with Optuna's operators.
 
 Parent tournaments and elite selection follow Optuna's NSGA-II. Optuna uses dominance in parent tournaments and crowding distance in elite selection.
 
@@ -78,9 +78,9 @@ study.optimize(objective, n_trials=100)
 optuna.visualization.plot_pareto_front(study).show()
 ```
 
-## Optuna v4
+## Using an older Optuna version
 
-For Optuna v4, pin the registry commit using `ref`.
+For Optuna v4 or v5.0, load the earlier sampler by pinning the registry commit with `ref`.
 
 ```python
 import optunahub

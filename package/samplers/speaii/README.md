@@ -11,7 +11,7 @@ license: MIT License
 
 SPEA-II (Strength Pareto Evolutionary Algorithm 2) is an improved multi-objective evolutionary algorithm that differs from NSGA-II in its selection mechanism. While NSGA-II uses non-dominated sorting and crowding distance, SPEA-II maintains an external archive to preserve elite non-dominated solutions and uses a fine-grained fitness assignment strategy based on the strength of domination.
 
-SPEAIISampler uses Optuna 5.1 or later for generation tracking, crossover, and mutation. To warm-start, load an existing study with SPEAIISampler. Its completed trials are candidates for the initial archive, and parent selection begins when the initial population reaches `population_size`.
+SPEAIISampler uses Optuna 5.1 or a later 5.x release for generation tracking, crossover, and mutation. To warm-start, load an existing study with SPEAIISampler. Its completed trials are candidates for the initial archive, and parent selection begins when the initial population reaches `population_size`.
 
 ## APIs
 
@@ -56,9 +56,9 @@ study.optimize(objective, n_trials=1000)
 optuna.visualization.plot_pareto_front(study).show()
 ```
 
-## Optuna v4
+## Using an older Optuna version
 
-For Optuna v4, pin the registry commit using `ref`.
+For Optuna v4 or v5.0, load the earlier sampler by pinning the registry commit with `ref`.
 
 ```python
 import optunahub

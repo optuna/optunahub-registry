@@ -15,7 +15,7 @@ Unlike traditional hypervolume-based methods that become computationally expensi
 
 It employs a greedy selection strategy that preferentially retains individuals with higher hypervolume contributions, enabling effective convergence toward the Pareto front.
 
-HypESampler uses Optuna 5.1 or later for generation tracking, crossover, and mutation. To warm-start, load an existing study with HypESampler. Its completed trials are candidates for the initial population, and parent selection begins when the population reaches `population_size`.
+HypESampler uses Optuna 5.1 or a later 5.x release for generation tracking, crossover, and mutation. To warm-start, load an existing study with HypESampler. Its completed trials are candidates for the initial population, and parent selection begins when the population reaches `population_size`.
 
 ## APIs
 
@@ -89,9 +89,9 @@ study = optuna.create_study(
 study.optimize(objective, n_trials=n_trials)
 ```
 
-## Optuna v4
+## Using an older Optuna version
 
-For Optuna v4, pin the registry commit using `ref`.
+For Optuna v4 or v5.0, load the earlier sampler by pinning the registry commit with `ref`.
 
 ```python
 import optunahub

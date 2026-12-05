@@ -9,7 +9,7 @@ license: MIT License
 
 ## Abstract
 
-MOEA/D decomposes a multi-objective problem into scalar subproblems. It selects crossover parents and updates solutions within neighborhoods of nearby weight vectors. The weights are evenly spaced for two objectives and generated from normalized Sobol points for more objectives. Generation tracking, crossover, and mutation use Optuna 5.1 or later.
+MOEA/D decomposes a multi-objective problem into scalar subproblems. It selects crossover parents and updates solutions within neighborhoods of nearby weight vectors. The weights are evenly spaced for two objectives and generated from normalized Sobol points for more objectives. Generation tracking, crossover, and mutation use Optuna 5.1 or a later 5.x release.
 
 It may not work well with multi-threading. Check results carefully.
 
@@ -66,6 +66,21 @@ sampler = mod.MOEADSampler(
 )
 study = optuna.create_study(sampler=sampler, directions=["minimize", "minimize"])
 study.optimize(objective, n_trials=1000)
+```
+
+## Using an older Optuna version
+
+For Optuna v4 or v5.0, load the earlier sampler by pinning the registry commit with `ref`.
+
+```python
+import optunahub
+
+
+module = optunahub.load_module(
+    "samplers/moead",
+    ref="e08a2d588fdbeb70978ce5f20c62af0a5c32835a",
+)
+sampler = module.MOEADSampler()
 ```
 
 ## Others
