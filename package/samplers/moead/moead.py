@@ -1,48 +1,41 @@
 from __future__ import annotations
 
-from collections import defaultdict
-import hashlib
 from typing import Any
-from typing import Dict
-from typing import Literal
 from typing import TYPE_CHECKING
 
-import optuna
-from optuna.distributions import BaseDistribution
-from optuna.samplers import BaseSampler
+from optuna.samplers import BaseGASampler
 from optuna.samplers import RandomSampler
 from optuna.samplers._lazy_random_state import LazyRandomState
-from optuna.samplers.nsgaii._crossovers._base import BaseCrossover
-from optuna.samplers.nsgaii._crossovers._uniform import UniformCrossover
+from optuna.samplers.nsgaii import BaseCrossover
+from optuna.samplers.nsgaii import UniformCrossover
 from optuna.search_space import IntersectionSearchSpace
-from optuna.trial import FrozenTrial
 
 from ._child_generation_strategy import MOEAdChildGenerationStrategy
 from ._elite_population_selection_strategy import MOEAdElitePopulationSelectionStrategy
-from ._mutations._base import BaseMutation
-from ._mutations._uniform import UniformMutation
+from ._scalar_aggregation_func import ScalarAggregationFunc
+from ._scalar_aggregation_func import tchebycheff
 
 
 if TYPE_CHECKING:
+    from optuna.distributions import BaseDistribution
+    from optuna.samplers.nsgaii import BaseMutation
     from optuna.study import Study
-
-# Define key names of `Trial.system_attrs`.
-_GENERATION_KEY = "moead:generation"
-_POPULATION_CACHE_KEY_PREFIX = "moead:population"
+    from optuna.trial import FrozenTrial
 
 
-class MOEADSampler(BaseSampler):
+class MOEADSampler(BaseGASampler):
+    """Multi-objective sampler using MOEA/D and Optuna's genetic operators."""
+
     def __init__(
         self,
         *,
         population_size: int = 100,
         n_neighbors: int | None = None,
-        scalar_aggregation_func: Literal["weighted_sum", "tchebycheff"] = "tchebycheff",
+        scalar_aggregation_func: ScalarAggregationFunc = tchebycheff,
         mutation: BaseMutation | None = None,
         mutation_prob: float | None = None,
         crossover: BaseCrossover | None = None,
         crossover_prob: float = 0.9,
-        swapping_prob: float = 0.5,
         seed: int | None = None,
     ) -> None:
         """Multi-objective sampler using the MOEA/D algorithm.
@@ -59,10 +52,13 @@ class MOEADSampler(BaseSampler):
 
             n_neighbors:
                 The number of the weight vectors in the neighborhood of each weight vector.
-                The larger this value, the more weight is applied to the exploration.
+                The neighborhood includes the subproblem itself in addition to these neighbors.
 
-            scalar_aggregation_function:
-                The scalar aggregation function to use. The default is "tchebycheff". Other options is "weight_sum".
+            scalar_aggregation_func:
+                A callable taking a weight vector, a frozen trial, the ideal point, and the
+                nadir point. Lower scores are preferred. The default is ``tchebycheff``.
+                Pass ``weighted_sum`` or a callable created by ``pbi(theta=...)`` to use
+                another built-in scalarization.
 
             population_size:
                 Number of individuals (trials) in a generation.
@@ -72,7 +68,7 @@ class MOEADSampler(BaseSampler):
                 algorithms, ``n_parents=2``.
 
             mutation:
-                Mutation to be applied when creating child individuals.
+                Optuna mutation operator. If None, selected parameters are resampled independently.
 
             mutation_prob:
                 Probability of mutating each parameter when creating a new individual.
@@ -80,40 +76,39 @@ class MOEADSampler(BaseSampler):
                 where ``parent_trial`` is the parent trial of the target individual.
 
             crossover:
-                Crossover to be applied when creating child individuals.
-                For more information on each of the crossover method, please refer to
-                optuna crossover documentation.
+                Crossover to apply to numerical parameters. The default is
+                ``UniformCrossover(swapping_prob=0.5)``. Categorical parameters use uniform
+                crossover with a swap probability of ``0.5``.
 
             crossover_prob:
                 Probability that a crossover (parameters swapping between parents) will occur
                 when creating a new individual.
 
-            swapping_prob:
-                Probability of swapping each parameter of the parents during crossover.
         """
         if population_size < 2:
             raise ValueError("`population_size` must be greater than or equal to 2.")
+        if not callable(scalar_aggregation_func):
+            raise ValueError("`scalar_aggregation_func` must be callable.")
 
-        if n_neighbors is None:
-            n_neighbors = population_size // 10
-        elif n_neighbors >= population_size:
-            raise ValueError("`n_neighbors` must be less than `population_size`.")
-
-        if scalar_aggregation_func not in ["weighted_sum", "tchebycheff", "PBI"]:
-            raise ValueError(
-                "`scalar_aggregation_function` must be one of 'weighted_sum', 'tchebycheff', 'PBI'."
-            )
-
-        if mutation is None:
-            mutation = UniformMutation()
         if crossover is None:
-            crossover = UniformCrossover(swapping_prob)
-        self._population_size = population_size
+            crossover = UniformCrossover(swapping_prob=0.5)
+        if not isinstance(crossover, BaseCrossover):
+            raise ValueError(f"'{crossover}' is not a valid crossover.")
+        if population_size < crossover.n_parents:
+            raise ValueError(
+                "`population_size` must be greater than or equal to `crossover.n_parents`."
+            )
+        if n_neighbors is None:
+            n_neighbors = max(population_size // 10, crossover.n_parents - 1)
+        if not 0 <= n_neighbors < population_size:
+            raise ValueError("`n_neighbors` must be non-negative and less than `population_size`.")
+        if crossover_prob > 0 and n_neighbors + 1 < crossover.n_parents:
+            raise ValueError("`n_neighbors + 1` must be at least `crossover.n_parents`.")
+
+        super().__init__(population_size=population_size)
         self._random_sampler = RandomSampler(seed=seed)
         self._rng = LazyRandomState(seed)
         self._search_space = IntersectionSearchSpace()
-        self._seed = seed
-        self._weight_vectors = None
 
         self._elite_population_selection_strategy = MOEAdElitePopulationSelectionStrategy(
             seed=seed,
@@ -124,7 +119,6 @@ class MOEADSampler(BaseSampler):
         self._child_generation_strategy = MOEAdChildGenerationStrategy(
             crossover_prob=crossover_prob,
             mutation_prob=mutation_prob,
-            swapping_prob=swapping_prob,
             mutation=mutation,
             crossover=crossover,
             rng=self._rng,
@@ -134,18 +128,22 @@ class MOEADSampler(BaseSampler):
         self,
         study: Study,
         trial: FrozenTrial,
-        search_space: Dict[str, BaseDistribution],
-    ) -> Dict[str, Any]:
-        parent_generation, parent_population = self._collect_parent_population(study)
-
-        generation = parent_generation + 1
-        study._storage.set_trial_system_attr(trial._trial_id, _GENERATION_KEY, generation)
-
-        if parent_generation < 0:
+        search_space: dict[str, BaseDistribution],
+    ) -> dict[str, Any]:
+        generation = self.get_trial_generation(study, trial)
+        if generation == 0:
             return {}
 
-        neighbors = self._elite_population_selection_strategy._neighbors
-        return self._child_generation_strategy(study, search_space, parent_population, neighbors)
+        parent_population = self.get_parent_population(study, generation)
+        neighborhoods = self._elite_population_selection_strategy.get_neighborhoods(
+            len(study.directions)
+        )
+        population_size = self.population_size
+        assert population_size is not None
+        neighbor_indices = neighborhoods[trial.number % population_size]
+        return self._child_generation_strategy(
+            study, search_space, parent_population, neighbor_indices
+        )
 
     def sample_independent(
         self,
@@ -164,7 +162,8 @@ class MOEADSampler(BaseSampler):
         )
 
     def reseed_rng(self) -> None:
-        return self._random_sampler.reseed_rng()
+        self._random_sampler.reseed_rng()
+        self._rng.rng.seed()
 
     def infer_relative_search_space(
         self, study: Study, trial: FrozenTrial
@@ -180,55 +179,26 @@ class MOEADSampler(BaseSampler):
             search_space[name] = distribution
         return search_space
 
-    def _collect_parent_population(self, study: Study) -> tuple[int, list[FrozenTrial]]:
-        trials = study._get_trials(deepcopy=False, use_cache=True)
+    def select_parent(self, study: Study, generation: int) -> list[FrozenTrial]:
+        population = self.get_population(study, generation - 1)
+        previous_parents = self.get_parent_population(study, generation - 1)
+        return self._elite_population_selection_strategy(study, population, previous_parents)
 
-        generation_to_runnings = defaultdict(list)
-        generation_to_population = defaultdict(list)
-        for trial in trials:
-            if _GENERATION_KEY not in trial.system_attrs:
-                continue
+    def get_parent_population(self, study: Study, generation: int) -> list[FrozenTrial]:
+        if generation == 0:
+            return []
 
-            generation = trial.system_attrs[_GENERATION_KEY]
-            if trial.state != optuna.trial.TrialState.COMPLETE:
-                if trial.state == optuna.trial.TrialState.RUNNING:
-                    generation_to_runnings[generation].append(trial)
-                continue
-
-            generation_to_population[generation].append(trial)
-
-        hasher = hashlib.sha256()
-        parent_population: list[FrozenTrial] = []
-        parent_generation = -1
-        while True:
-            generation = parent_generation + 1
-            population = generation_to_population[generation]
-
-            if len(population) < self._population_size:
-                break
-
-            for trial in generation_to_runnings[generation]:
-                hasher.update(bytes(str(trial.number), "utf-8"))
-
-            cache_key = "{}:{}".format(_POPULATION_CACHE_KEY_PREFIX, hasher.hexdigest())
-            study_system_attrs = study._storage.get_study_system_attrs(study._study_id)
-            cached_generation, cached_population_numbers = study_system_attrs.get(
-                cache_key, (-1, [])
+        cache_key = f"{self._get_parent_cache_key_prefix()}{generation}"
+        attrs = study._storage.get_study_system_attrs(study._study_id)
+        parent_ids = attrs.get(cache_key)
+        if parent_ids is None:
+            parents = self.select_parent(study, generation)
+            study._storage.set_study_system_attr(
+                study._study_id, cache_key, [trial._trial_id for trial in parents]
             )
-            if cached_generation >= generation:
-                generation = cached_generation
-                population = [trials[n] for n in cached_population_numbers]
-            else:
-                population.extend(parent_population)
-                population = self._elite_population_selection_strategy(study, population)
+            return parents
 
-                if len(generation_to_runnings[generation]) == 0:
-                    population_numbers = [t.number for t in population]
-                    study._storage.set_study_system_attr(
-                        study._study_id, cache_key, (generation, population_numbers)
-                    )
-
-            parent_generation = generation
-            parent_population = population
-
-        return parent_generation, parent_population
+        trials = study._get_trials(deepcopy=False, use_cache=True)
+        trials_by_id = {trial._trial_id: trial for trial in trials}
+        # The order and multiplicity of trial IDs identify the MOEA/D weight slots.
+        return [trials_by_id[trial_id] for trial_id in parent_ids]
