@@ -57,3 +57,16 @@ support using the Optuna 4.9 implementation as a behavioral reference.
 ## Others
 
 See the [documentation](https://optuna.readthedocs.io/en/stable/reference/samplers/generated/optuna.samplers.TPESampler.html) for more details.
+
+### Bibtex
+
+When you use this sampler, please cite the following:
+
+```bibtex
+@article{abe2025tree,
+  title={Tree-Structured {P}arzen Estimator Can Solve Black-Box Combinatorial Optimization More Efficiently},
+  author={Abe, Kenshin and Wang, Yunzhuo and Watanabe, Shuhei},
+  journal={arXiv preprint arXiv:2507.08053},
+  year={2025}
+}
+```
