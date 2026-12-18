@@ -9,8 +9,8 @@ from typing import Optional
 from typing import Tuple
 from typing import TypeVar
 
-from langchain.prompts import FewShotPromptTemplate
-from langchain.prompts import PromptTemplate
+from langchain_core.prompts import FewShotPromptTemplate
+from langchain_core.prompts import PromptTemplate
 import numpy as np
 import pandas as pd
 from scipy.stats import norm

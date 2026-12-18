@@ -7,8 +7,8 @@ from typing import Any
 from typing import Optional
 from typing import Sequence
 
-from langchain.prompts import FewShotPromptTemplate
-from langchain.prompts import PromptTemplate
+from langchain_core.prompts import FewShotPromptTemplate
+from langchain_core.prompts import PromptTemplate
 import numpy as np
 import pandas as pd
 
