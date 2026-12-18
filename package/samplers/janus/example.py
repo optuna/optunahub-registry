@@ -1,54 +1,38 @@
-"""Single-objective JANUS example.
-
-``JanusSampler`` is a drop-in relative sampler backed by a CMA-ES host
-(evotorch backend). Every few generations it injects a Gauss-Newton exploitation
-candidate plus inverse-curvature (CMIX) exploration candidates estimated from the
-recent evaluation trace.
-
-Optional but recommended: expose a per-trial residual/component vector via
-``trial.set_user_attr("component_losses", [...])``. When present, JANUS estimates
-the local Jacobian directly from these residuals; otherwise it falls back to a
-local linear/quadratic fit on the recent window of scalar objective values.
-
-This example requires the optional backend (see ``requirements.txt``):
-``torch`` and ``evotorch``.
-"""
+"""Minimize a 100-D shifted Sphere with signed residuals or only a scalar score."""
 
 from __future__ import annotations
+
+import argparse
+import logging
+from pathlib import Path
 
 import numpy as np
 import optuna
 import optunahub
 
 
-optuna.logging.set_verbosity(optuna.logging.WARNING)
-
-
-def objective(trial: optuna.Trial) -> float:
-    # A 10-D shifted sphere with an explicit residual decomposition.
-    d = 10
-    shift = 0.5
-    x = np.array([trial.suggest_float(f"x{i}", -5.0, 5.0) for i in range(d)])
-    residuals = (x - shift) ** 2  # per-coordinate residuals r_i(x)
-
-    # Exposing residuals lets JANUS estimate the local Jacobian directly.
-    trial.set_user_attr("component_losses", residuals.tolist())
-
-    return float(residuals.sum())
+def objective(trial: optuna.Trial, *, scalar: bool = False) -> float:
+    x = np.array([trial.suggest_float(f"x{i}", -5.0, 5.0) for i in range(100)])
+    errors = x - 0.5
+    if not scalar:
+        trial.set_user_attr("signed_residuals", errors.tolist())
+    return float((errors**2).sum())
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scalar", action="store_true", help="Return only the scalar score")
+    args = parser.parse_args()
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
     JanusSampler = optunahub.load_local_module(
-        package="samplers/janus",
-        registry_root="./package",
+        package="samplers/janus", registry_root=str(Path(__file__).resolve().parents[2])
     ).JanusSampler
-
-    sampler = JanusSampler(seed=0, n_startup_trials=16)
+    logging.getLogger("evotorch.core").setLevel(logging.WARNING)
+    sampler = JanusSampler(seed=0, n_startup_trials=17)
     study = optuna.create_study(direction="minimize", sampler=sampler)
-    study.optimize(objective, n_trials=300)
-
-    print(f"Best value: {study.best_value:.6e}")
-    print(
-        "Best params (first 3):",
-        {k: round(v, 4) for k, v in list(study.best_params.items())[:3]},
+    study.optimize(lambda trial: objective(trial, scalar=args.scalar), n_trials=680)
+    hit = next(
+        (t.number + 1 for t in study.trials if t.value is not None and t.value <= 1e-3), None
     )
+    print(f"Best loss after {len(study.trials)} evaluations = {study.best_value:.3g}")
+    print(f"First evaluation at or below 0.001 = {hit}" if hit else "Target not reached")
