@@ -23,6 +23,7 @@ from optuna.samplers import BaseSampler
 from optuna.samplers._lazy_random_state import LazyRandomState
 from optuna.search_space import IntersectionSearchSpace
 from optuna.study import Study
+from optuna.study import StudyDirection
 from optuna.trial import FrozenTrial
 from optuna.trial import TrialState
 
@@ -154,7 +155,9 @@ class MAPCMASampler(BaseSampler):
         # MAPCMASampler only supports continuous search spaces.
         assert all(
             isinstance(distribution, FloatDistribution) for distribution in search_space.values()
-        ), "`MapCmaSampler` only supports continuous or integer search spaces (categorical parameters are not supported)."
+        ), (
+            "`MapCmaSampler` only supports continuous or integer search spaces (categorical parameters are not supported)."
+        )
 
         trans = _SearchSpaceTransform(search_space)
         if self._initial_popsize is None:
@@ -181,7 +184,8 @@ class MAPCMASampler(BaseSampler):
             solutions: List[Tuple[np.ndarray, float]] = []
             for t in solution_trials[:popsize]:
                 assert t.value is not None, "completed trials must have a value"
-                solutions.append((trans.transform(t.params), t.value))
+                y = t.value if study.direction == StudyDirection.MINIMIZE else -t.value
+                solutions.append((trans.transform(t.params), y))
             optimizer.tell(solutions)
 
             # Store optimizer.
