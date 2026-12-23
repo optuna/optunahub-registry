@@ -4,6 +4,7 @@ from typing import Any
 
 import numpy as np
 import optuna
+from optuna.study import StudyDirection
 
 
 class SimulatedAnnealingSampler(optuna.samplers.BaseSampler):
@@ -31,11 +32,15 @@ class SimulatedAnnealingSampler(optuna.samplers.BaseSampler):
         # Simulated Annealing algorithm.
         # 1. Calculate transition probability.
         prev_trial = study.trials[-2]
-        if self._current_trial is None or prev_trial.value <= self._current_trial.value:
+        sign = 1 if study.direction == StudyDirection.MINIMIZE else -1
+        if (
+            self._current_trial is None
+            or sign * prev_trial.value <= sign * self._current_trial.value
+        ):
             probability = 1.0
         else:
             probability = np.exp(
-                (self._current_trial.value - prev_trial.value) / self._temperature
+                sign * (self._current_trial.value - prev_trial.value) / self._temperature
             )
         self._temperature *= 0.9  # Decrease temperature.
 

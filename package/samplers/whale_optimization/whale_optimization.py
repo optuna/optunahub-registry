@@ -6,6 +6,7 @@ from typing import Optional
 import numpy as np
 import optuna
 from optuna.samplers._lazy_random_state import LazyRandomState
+from optuna.study import StudyDirection
 import optunahub
 
 
@@ -60,7 +61,12 @@ class WhaleOptimizationSampler(optunahub.samplers.SimpleBaseSampler):
         ]
         current_iter = len(study.get_trials(states=(optuna.trial.TrialState.COMPLETE,)))
         new_positions = np.asarray([list(e.params.values()) for e in last_trials])
-        fitnesses = np.asarray([e.value for e in last_trials])
+        fitnesses = np.asarray(
+            [
+                e.value if study.direction == StudyDirection.MINIMIZE else -e.value
+                for e in last_trials
+            ]
+        )
         if current_iter > self.population_size:
             self.tell(new_positions, fitnesses)
         a = 2 - current_iter * (2 / self.max_iter)

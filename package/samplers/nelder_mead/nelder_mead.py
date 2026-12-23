@@ -4,6 +4,7 @@ from typing import Any
 
 import numpy as np
 import optuna
+from optuna.study import StudyDirection
 import optuna.study.study
 import optunahub
 
@@ -52,9 +53,9 @@ class NelderMeadSampler(optunahub.samplers.SimpleBaseSampler):
 
         assert 0.0 <= centroid <= 1.0, "The centroid must be exists in the unit hypercube. "
 
-        assert (
-            0.0 < edge <= max(centroid, 1 - centroid)
-        ), f"Maximum edge length is {max(centroid, 1 - centroid)}"
+        assert 0.0 < edge <= max(centroid, 1 - centroid), (
+            f"Maximum edge length is {max(centroid, 1 - centroid)}"
+        )
 
         if search_space is None:
             self._NM_state = "estimate_search_space"
@@ -120,6 +121,13 @@ class NelderMeadSampler(optunahub.samplers.SimpleBaseSampler):
 
         return params, out_of_boundary, eval_solution
 
+    def _get_last_value(self, study: optuna.study.Study) -> float:
+        """
+        Return the last objective function value. The sign is flipped for maximization.
+        """
+        value = study.trials_dataframe()["value"].values[-2]
+        return value if study.direction == StudyDirection.MINIMIZE else -value
+
     def search(
         self,
         trial: optuna.trial.FrozenTrial,
@@ -130,7 +138,7 @@ class NelderMeadSampler(optunahub.samplers.SimpleBaseSampler):
         # Initialization
         if self._NM_state == "Initialization":
             if trial.number > self._ignore_trial_number:
-                self._f.append(study.trials_dataframe()["value"].values[-2])
+                self._f.append(self._get_last_value(study))
 
             if f_val == float("inf"):
                 self._f.append(float("inf"))
@@ -144,7 +152,7 @@ class NelderMeadSampler(optunahub.samplers.SimpleBaseSampler):
         # Reflection, Expansion, Outside contraction, Inside Contraction, Shrinkage.
         else:
             if f_val is None:
-                objective_value = study.trials_dataframe()["value"].values[-2]
+                objective_value = self._get_last_value(study)
             else:
                 objective_value = f_val
 
