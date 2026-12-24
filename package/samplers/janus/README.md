@@ -72,9 +72,26 @@ def sphere(trial: optuna.Trial) -> float:
 
 Use a fixed order and length for the vectors. Signed residuals take priority when both attributes are present. Missing, invalid or inconsistent rows trigger the scalar model. Keep at least two numerical parameters common to every trial. Optuna samples categorical parameters and parameters outside the shared space independently.
 
+### Start from a known configuration and stop at a target
+
+Use `x0` to center the search on a previous solution. To score that solution first, also queue it with `study.enqueue_trial`. It counts toward the trial budget. This example uses the `sphere` objective above and stops as soon as a trial reaches the target.
+
+```python
+def stop_at_target(study: optuna.Study, trial: optuna.trial.FrozenTrial) -> None:
+    if trial.value is not None and trial.value <= 1e-3:
+        study.stop()
+
+
+start = {f"x{i}": 0.0 for i in range(100)}
+study = optuna.create_study(sampler=JanusSampler(seed=0, x0=start))
+study.enqueue_trial(start)
+study.optimize(sphere, n_trials=680, callbacks=[stop_at_target])
+print(len(study.trials), study.best_value)
+```
+
 ### Reproduce the comparison
 
-From a registry checkout, run the two feedback modes on the same 100-D objective. Matplotlib and Pillow are needed only for the animation. The CSV covers all four rows of the table.
+From a registry checkout, run the two feedback modes on the same 100-D objective. Both start with 17 random points. Add `--stop-at-target` to either example command to stop at a loss of 0.001 or less. The comparison uses the full budget. Matplotlib and Pillow are needed only for the animation. The CSV covers all four rows of the table.
 
 ```shell
 python package/samplers/janus/example.py
