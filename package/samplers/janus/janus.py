@@ -24,6 +24,7 @@ from optuna.study import StudyDirection
 from optuna.trial import FrozenTrial
 from optuna.trial import TrialState
 
+from ._interpolation import projected_step
 from ._interpolation import scalar_proposal
 
 
@@ -297,12 +298,12 @@ class JanusSampler(BaseSampler):
         independent_sampler: BaseSampler | None = None,
         warn_independent_sampling: bool = True,
         n_jobs: int = 1,
-        fuse_every: int = 4,
+        fuse_every: int | None = None,
         fuse_start: int | str = "auto",
         kappa: float = 1.0,
         gn_window: int | str = "auto",
-        gn_lambda: float = 1.0,
-        gn_ridge: float = 1.0,
+        gn_lambda: float | None = None,
+        gn_ridge: float | None = None,
         cmix_w: float | str = "auto",
         cmix_lambda: float = 1.0,
         cmix_w_base: float = 0.5,
@@ -320,7 +321,7 @@ class JanusSampler(BaseSampler):
         verbose: bool = False,
     ) -> None:
         _imports.check()
-        if fuse_every < 1:
+        if fuse_every is not None and fuse_every < 1:
             raise ValueError("fuse_every must be positive")
         self._verbose = bool(verbose)
         self._x0 = x0
@@ -464,12 +465,12 @@ class _JanusOptimizer:
         sigma0: float | None,
         cma_opts: dict[str, Any],
         seed: int,
-        fuse_every: int,
+        fuse_every: int | None,
         fuse_start: int | str,
         kappa: float,
         gn_window: int | str,
-        gn_lambda: float,
-        gn_ridge: float,
+        gn_lambda: float | None,
+        gn_ridge: float | None,
         cmix_w: float | str,
         cmix_lambda: float,
         cmix_w_base: float = 0.5,
@@ -495,8 +496,9 @@ class _JanusOptimizer:
         self._fuse_start = fuse_start
         self._kappa = kappa
         self._gn_window = gn_window
-        self._gn_lambda = gn_lambda
-        self._gn_ridge = gn_ridge
+        self._project = gn_lambda is None and gn_ridge is None
+        self._gn_lambda = 1.0 if gn_lambda is None else gn_lambda
+        self._gn_ridge = 1.0 if gn_ridge is None else gn_ridge
         self._cmix_w = cmix_w  # may be "auto" until first GN assembly resolves it
         self._cmix_lambda = cmix_lambda
         self._cmix_w_base = cmix_w_base
@@ -685,12 +687,33 @@ class _JanusOptimizer:
             return None
         return np.asarray(self._win_r, dtype=float)
 
+    def _use_projection(self) -> bool:
+        return self._project and self._signed and self._gn_pseudo_mode == "interpolate"
+
     def _assemble_gn(self) -> np.ndarray | None:
         self._last_JtJ = None
         self._last_pseudo_mode = None
         R = self._components()
         interpolate = R is None and self._gn_pseudo_mode == "interpolate"
         window = self._resolve_gn_window() if interpolate else self._current_window()
+        if R is not None and self._use_projection():
+            start = (
+                self._popsize if self._fuse_start == "auto" else self._resolve_fuse_start(window)
+            )
+            if len(self._win_x) < start:
+                return None
+            try:
+                with np.errstate(over="raise", divide="raise", invalid="raise"):
+                    point, metric = projected_step(np.asarray(self._win_x), R)
+            except (np.linalg.LinAlgError, FloatingPointError):
+                self._gn_fail += 1
+                return None
+            self._last_pseudo_mode = "gn_residual"
+            if point is None or not np.isfinite(point).all():
+                return None
+            self._last_JtJ = metric
+            self._resolve_cmix_w(R.shape[1])
+            return np.clip(point, self._lo_np, self._hi_np)
         if len(self._win_x) < self._resolve_fuse_start(window, interpolate=interpolate):
             return None
         if interpolate:
@@ -1013,7 +1036,9 @@ class _JanusOptimizer:
 
     def _generate(self) -> None:
         elite = None
-        if self._generation % self._fuse_every == 0:
+        project = self._use_projection() and self._components() is not None
+        interval = self._fuse_every or (1 if project else 4)
+        if self._generation % interval == 0:
             elite = self._assemble_gn()
             if self._cmix_mode == "reshape":
                 self._cmix_shape_C()

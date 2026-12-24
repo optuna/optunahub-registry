@@ -57,7 +57,8 @@ def search(sampler_cls: Any, seed: int, feedback: str) -> np.ndarray:
         raise RuntimeError("This sampler did not use the requested residuals. Check its version.")
     trials = study.get_trials(deepcopy=False)
     points = np.array([[t.params[f"x{i}"] for i in range(DIM)] for t in trials])
-    np.testing.assert_allclose(((points - SHIFT) ** 2).sum(axis=1), [t.value for t in trials])
+    scores = np.asarray([t.value for t in trials], dtype=float)
+    np.testing.assert_allclose(((points - SHIFT) ** 2).sum(axis=1), scores)
     return points
 
 
@@ -281,7 +282,7 @@ def animate(pair: np.ndarray, output: Path) -> None:
     from PIL import Image
 
     fig = Figure(figsize=(13.6, 7.6), dpi=100, facecolor="white")
-    canvas = FigureCanvasAgg(fig)
+    canvas: Any = FigureCanvasAgg(fig)
     frames: list[Image.Image] = []
     durations = []
     # The first frame doubles as a static thumbnail on clients without animation.

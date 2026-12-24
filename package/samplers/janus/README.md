@@ -13,9 +13,9 @@ license: MIT License
 
 ### 100-D shifted Sphere with signed residuals
 
-![CMA-ES and JANUS on the same 100-D shifted Sphere. JANUS uses signed errors and reaches the target at evaluation 273.](images/sphere.gif)
+![CMA-ES and JANUS on the same 100-D shifted Sphere. JANUS uses signed errors and reaches the target at evaluation 120.](images/sphere.gif)
 
-On this example, an error of +1 and an error of −1 have the same squared loss but call for opposite corrections. **With signed errors, JANUS reached a total loss of 0.001 or less at evaluation 273** in each of ten runs. The animation shows seed 0. The scatter plots show coordinates 1 and 100, the strips show all 100 errors at the best point, and the curve tracks the best loss.
+On this example, an error of +1 and an error of −1 have the same squared loss but call for opposite corrections. **With signed errors, JANUS reached a total loss of 0.001 or less at evaluation 120** in each of ten runs. The animation shows seed 0. The scatter plots show coordinates 1 and 100, the strips show all 100 errors at the best point, and the curve tracks the best loss.
 
 All four runs for each seed started from the same 17 points and used 680 evaluations. The table summarizes seeds 0–9 on CPU.
 
@@ -24,7 +24,7 @@ All four runs for each seed started from the same 17 points and used 680 evaluat
 | CMA-ES | Total loss                  |                  88.48 |                0/10 |
 | JANUS  | Total loss                  |                  80.20 |                0/10 |
 | JANUS  | Squared loss per coordinate |                  71.88 |                0/10 |
-| JANUS  | Signed error per coordinate |           1.74 × 10⁻¹² |               10/10 |
+| JANUS  | Signed error per coordinate |           1.42 × 10⁻¹² |               10/10 |
 
 The residuals in this example are linear. These results illustrate how the available feedback affects this specific problem.
 
@@ -58,7 +58,7 @@ print(study.best_value, study.best_params)
 ### Choose the feedback your objective provides
 
 - **Scalar scores** can be positive, zero or negative. The default model converts directions of positive curvature into signed surrogate residuals for a damped Gauss–Newton step. It proposes at most one candidate every four generations. If the fit is unstable or the scores are constant, CMA-ES keeps the slot.
-- **Signed residuals** are useful for least squares. Record the errors before squaring them. JANUS fits their Jacobian and uses it for both refinement and exploration.
+- **Signed residuals** are useful for least squares. Record the errors before squaring them. After one population, JANUS can take a least-squares step along directions sampled so far. It also uses the fitted Jacobian for exploration once the samples span the parameter space.
 - **Nonnegative losses** can be saved with `trial.set_user_attr("component_losses", losses.tolist())`. JANUS fits their square roots. The legacy key `rae` also works.
 
 For the 100-D example, the objective supplies signed residuals like this.
@@ -99,8 +99,8 @@ python package/samplers/janus/visualize.py --runs 10 --csv sphere.csv
 
 ### Local model and candidate generation
 
-- `fuse_every` controls how often to fit the local model (every four generations by default). `gn_window` and `fuse_start` control the history length and warm-up.
-- `kappa` limits the step length in CMA-ES coordinates. With observed residuals, `gn_ridge` regularizes the fit and `gn_lambda` damps the step.
+- `fuse_every` overrides the fit interval. By default, JANUS fits every generation for signed residuals and every fourth generation for scalar scores or squared losses. `gn_window` and `fuse_start` control the history length and warm-up.
+- `kappa` limits the step length in CMA-ES coordinates. Set `gn_ridge` or `gn_lambda` explicitly to use the earlier regularized Jacobian fit with signed errors. These settings control ridge regularization and step damping, respectively.
 - `pseudo_mode="interpolate"` is the default for scalar scores. Its automatic window holds up to `max(80, 2 * dimension, popsize)` observations. Choose `linear` for a local slope estimate. The other options are `quadratic`, `diag_quadratic`, `pca_quadratic` and `diag_pca_quadratic`.
 - `pseudo_target` selects the score transform. `pca_k` sets the dimension for PCA-based models.
 - `cmix_mode` selects `portfolio` (default), `candidates` or `reshape` when a residual metric is available. The first two draw inverse-curvature candidates. The last one blends curvature into the host covariance. Scalar interpolation leaves exploration to CMA-ES.

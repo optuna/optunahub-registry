@@ -1,8 +1,48 @@
-"""A bounded Gauss-Newton step from recent scalar observations."""
+"""Local proposals from signed errors or scalar observations."""
 
 from __future__ import annotations
 
 import numpy as np
+
+
+def projected_step(
+    points: np.ndarray, residuals: np.ndarray
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Return a proposal in the sampled span and a metric only with full coverage."""
+    # Center on an inverse-error-weighted average so that each observation
+    # contributes equally in norm, without discarding residual signs.
+    magnitude = np.max(np.abs(residuals))
+    if magnitude == 0 or np.all(residuals == residuals[0]):
+        return None, None
+    errors = residuals / magnitude
+    norms = np.linalg.norm(errors, axis=1)
+    if norms.min() == 0:
+        return None, None
+    weights = norms.min() / norms
+    weights /= weights.sum()
+    dx = points - points[0]
+    dr = errors - errors[0]
+    dx -= weights @ dx
+    dr -= weights @ dr
+
+    # Restrict the inverse to parameter directions the samples identify.
+    u, s, vt = np.linalg.svd(dx, full_matrices=False)
+    rank = np.count_nonzero(s > max(dx.shape) * np.finfo(float).eps * s[0])
+    if not rank:
+        return None, None
+    response = u[:, :rank].T @ dr
+    # Ignore roundoff when the observed change is orthogonal to the fit.
+    cutoff = max(dr.shape) * np.finfo(float).eps * np.linalg.norm(dr)
+    left, gain, right = np.linalg.svd(response, full_matrices=False)
+    keep = gain > cutoff
+    if not np.any(keep):
+        return None, None
+    coeff = left[:, keep] @ ((right[keep] @ (weights @ errors)) / gain[keep])
+    proposal = weights @ points - (coeff * s[:rank]) @ vt[:rank]
+    if rank < points.shape[1]:
+        return proposal, None
+    jac = (response.T / s) @ vt * magnitude
+    return proposal, jac.T @ jac
 
 
 def _quadratic(z: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

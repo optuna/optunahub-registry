@@ -34,6 +34,23 @@ def test_sampler_runs_single_objective() -> None:
     assert sampler.optimizer_dict[0]._n_injected > 0
 
 
+def test_early_signed_step_in_a_partial_span() -> None:
+    # Four sites identify a plane in five dimensions. The target lies in it.
+    def objective(trial: optuna.Trial) -> float:
+        x = np.array([trial.suggest_float(f"x{i}", -2.0, 2.0) for i in range(5)])
+        errors = x - [0.25, 0.5, 0.0, 0.0, 0.0]
+        trial.set_user_attr("signed_residuals", errors.tolist())
+        return float(errors @ errors)
+
+    sampler = JanusSampler(seed=9, cma_opts={"popsize": 4}, n_startup_trials=4, kappa=100)
+    study = optuna.create_study(sampler=sampler)
+    for x, y in [(1, 1), (1, -1), (-1, -1), (-1, -1)]:
+        study.enqueue_trial({"x0": x, "x1": y, "x2": 0.0, "x3": 0.0, "x4": 0.0})
+    study.optimize(objective, n_trials=5)
+    assert study.trials[4].value == pytest.approx(0.0, abs=1e-10)
+    assert sampler.optimizer_dict[0]._last_JtJ is None
+
+
 def test_signed_residuals_preserve_direction() -> None:
     # Squaring all four corners gives identical observations. Signed residuals
     # make the linear map identifiable and the exact Gauss-Newton step goes to zero.
