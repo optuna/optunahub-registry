@@ -1,96 +1,137 @@
 ---
 author: Hongyuan Yu, Pufan Xu, Jiaojiao Yi, Yiding Tian, Mingrui Sun, Jiayuan Lu, Changyuan Wen
 title: JANUS Sampler
-description: A CMA-ES sampler augmented with JANUS Jacobian-aligned Gauss-Newton exploitation and inverse-curvature exploration for single-objective black-box optimization.
-tags: [sampler, CMA-ES, Gauss-Newton, evolutionary algorithm, evotorch]
+description: Optimize a scalar score with CMA-ES and a local quadratic model. Supply signed errors when available to guide the search directly.
+tags: [sampler, CMA-ES, Gauss-Newton, least squares, evolutionary algorithm, evotorch]
 optuna_versions: [4.5.0]
 license: MIT License
 ---
 
 ## Abstract
 
-`JanusSampler` is a single-objective, plug-and-play sampler that augments a CMA-ES host (evotorch backend) with JANUS-style, geometry-guided candidate generation (arXiv:2608.22862). It is the single-objective counterpart of `JanusMooCmixSampler`.
+**JANUS proposes candidates from trials you have already evaluated.** Return a single score and JANUS fits a local quadratic around the best recent point. If your objective also exposes signed errors, JANUS can estimate how each error changes with the parameters. Both approaches use slots in the existing CMA-ES population without extra objective calls.
 
-Population optimizers such as CMA-ES drive search through rank-based selection: the signal says one candidate is better than another, but not the local *direction* responsible for the improvement. JANUS recovers this missing geometric signal from a single estimated Jacobian `J` and uses it for **both** halves of the search, without replacing the host optimizer:
+### 100-D shifted Sphere with signed residuals
 
-- **Exploit** — a bounded Gauss-Newton / Levenberg–Marquardt step `Δ = −(JᵀJ + λI)⁻¹ Jᵀ s` is assembled from the recent trace and injected as one elite child (whitened step norm clipped to `κ√d`).
-- **Explore (CMIX)** — the *same* curvature metric produces a tail of inverse-curvature candidates `x ~ N(mean, σ² · trace_normalize((JᵀJ + λ_mix I)⁻¹))`, adding targeted low-curvature exploration while CMA-ES keeps its native covariance adaptation.
+![CMA-ES and JANUS on the same 100-D shifted Sphere. JANUS uses signed errors and reaches the target at evaluation 120.](images/sphere.gif)
 
-The Jacobian is estimated directly from a per-trial residual/component vector when available (recommended, exposed via `trial.set_user_attr("component_losses", [...])`); otherwise JANUS falls back to a local linear/quadratic fit on the recent window of scalar objective values.
+On this example, an error of +1 and an error of −1 have the same squared loss but call for opposite corrections. **With signed errors, JANUS reached a total loss of 0.001 or less at evaluation 120** in each of ten runs. The animation shows seed 0. The scatter plots show coordinates 1 and 100, the strips show all 100 errors at the best point, and the curve tracks the best loss.
 
-## APIs
+All four runs for each seed started from the same 17 points and used 680 evaluations. The table summarizes seeds 0–9 on CPU.
 
-- `JanusSampler(x0=None, sigma0=None, seed=None, cma_opts=None, n_startup_trials=1, independent_sampler=None, warn_independent_sampling=True, n_jobs=1, fuse_every=4, fuse_start="auto", kappa=1.0, gn_window="auto", gn_lambda=1.0, gn_ridge=1.0, cmix_w="auto", cmix_lambda=1.0, cmix_w_base=0.5, cmix_w_min=0.01, cmix_w_max=0.20, pseudo_mode="linear", gn_pseudo_mode=None, cmix_pseudo_mode=None, pseudo_target="raw", pca_k="auto", cmix_mode="portfolio", cmix_candidate_frac=0.4, cmix_candidate_center="mean", cmix_candidate_cov="metric", verbose=False)`
-  - `x0`: Initial mean per parameter. If `None`, the search-space midpoint is used.
-  - `sigma0`: Initial step size. Defaults to `0.2` when `None`.
-  - `seed`: Seed for the random number generators. A random seed is drawn if `None`.
-  - `cma_opts`: Extra CMA-ES options; `cma_opts["popsize"]` overrides the default population size.
-  - `n_startup_trials`: Number of completed trials required before JANUS activates; earlier trials are drawn from `independent_sampler`.
-  - `independent_sampler`: Sampler used for non-relative parameters and startup. Defaults to `RandomSampler`.
-  - `warn_independent_sampling`: Whether to warn when parameters are sampled independently.
-  - `n_jobs`: Number of parallel CMA-ES states keyed by `trial.number % n_jobs`.
-  - `fuse_every`: Assemble a fresh Gauss-Newton elite/metric every this many generations.
-  - `fuse_start`: Warm-up before the first fuse. `"auto"` derives it from population size and window.
-  - `kappa`: Trust-region cap on the whitened elite step (`‖z‖ ≤ κ√d`).
-  - `gn_window`: Sliding window of recent trials used to estimate `J`. `"auto"` adapts to the residual dimension.
-  - `gn_lambda`: Levenberg–Marquardt damping for the Gauss-Newton step.
-  - `gn_ridge`: Ridge regularization for the Jacobian regression.
-  - `cmix_w`: Weight of the inverse-curvature blend into the covariance when `cmix_mode="reshape"`. `"auto"` scales with how overdetermined the regression is.
-  - `cmix_lambda`: Damping added to the metric before inversion for CMIX.
-  - `cmix_w_base`, `cmix_w_min`, `cmix_w_max`: Bounds and base used to resolve `cmix_w="auto"`.
-  - `pseudo_mode`: Local surrogate used when no residual vector is available (`"linear"`, `"quadratic"`, `"diag_quadratic"`, `"pca_quadratic"`, `"diag_pca_quadratic"`).
-  - `gn_pseudo_mode`, `cmix_pseudo_mode`: Per-half overrides of `pseudo_mode`.
-  - `pseudo_target`: Target transform for the surrogate fit (`"raw"`, `"rank"`, `"log"`).
-  - `pca_k`: Number of PCA components for PCA-quadratic surrogates. `"auto"` derives it from the sample count and dimension.
-  - `cmix_mode`: How CMIX is applied (`"portfolio"`, `"candidates"`, `"reshape"`).
-  - `cmix_candidate_frac`: Fraction of the population replaced by CMIX candidates.
-  - `cmix_candidate_center`: Center of the CMIX distribution (`"mean"`, `"best"`, `"elite"`, `"archive"`).
-  - `cmix_candidate_cov`: Covariance source for CMIX candidates.
-  - `verbose`: If `True`, prints periodic diagnostics.
+| Method | Feedback                    | Median final best loss | Runs reaching 0.001 |
+| ------ | --------------------------- | ---------------------: | ------------------: |
+| CMA-ES | Total loss                  |                  88.48 |                0/10 |
+| JANUS  | Total loss                  |                  80.20 |                0/10 |
+| JANUS  | Squared loss per coordinate |                  71.88 |                0/10 |
+| JANUS  | Signed error per coordinate |           1.42 × 10⁻¹² |               10/10 |
 
-JANUS only samples non-conditional numerical (`FloatDistribution` / `IntDistribution`) parameters through the relative CMA-ES host; categorical and conditional parameters fall back to the independent sampler.
+The residuals in this example are linear. These results illustrate how the available feedback affects this specific problem.
 
 ## Installation
 
-This sampler requires the optional backend `torch` and `evotorch`:
-
 ```shell
-pip install torch evotorch
+python -m pip install optuna optunahub numpy torch evotorch
 ```
 
 ## Example
 
+A scalar objective needs no extra trial attributes. Here the two parameters interact through a curved valley.
+
 ```python
-import numpy as np
 import optuna
 import optunahub
 
 
 def objective(trial: optuna.Trial) -> float:
-    x = np.array([trial.suggest_float(f"x{i}", -5.0, 5.0) for i in range(10)])
-    residuals = (x - 0.5) ** 2
-    # Optional: expose per-coordinate residuals so JANUS can estimate J directly.
-    trial.set_user_attr("component_losses", residuals.tolist())
-    return float(residuals.sum())
+    x = trial.suggest_float("x", -2.0, 2.0)
+    y = trial.suggest_float("y", -1.0, 3.0)
+    return (1.0 - x) ** 2 + 100.0 * (y - x**2) ** 2
 
 
 JanusSampler = optunahub.load_module(package="samplers/janus").JanusSampler
-
-sampler = JanusSampler(seed=0, n_startup_trials=16)
-study = optuna.create_study(direction="minimize", sampler=sampler)
-study.optimize(objective, n_trials=300)
-print(f"Best value: {study.best_value:.6e}")
+study = optuna.create_study(sampler=JanusSampler(seed=0))
+study.optimize(objective, n_trials=200)
+print(study.best_value, study.best_params)
 ```
 
-See `example.py` for a runnable version.
+### Choose the feedback your objective provides
+
+- **Scalar scores** can be positive, zero or negative. The default model converts directions of positive curvature into signed surrogate residuals for a damped Gauss–Newton step. It proposes at most one candidate every four generations. If the fit is unstable or the scores are constant, CMA-ES keeps the slot.
+- **Signed residuals** are useful for least squares. Record the errors before squaring them. After one population, JANUS can take a least-squares step along directions sampled so far. It also uses the fitted Jacobian for exploration once the samples span the parameter space.
+- **Nonnegative losses** can be saved with `trial.set_user_attr("component_losses", losses.tolist())`. JANUS fits their square roots. The legacy key `rae` also works.
+
+For the 100-D example, the objective supplies signed residuals like this.
+
+```python
+def sphere(trial: optuna.Trial) -> float:
+    errors = [trial.suggest_float(f"x{i}", -5.0, 5.0) - 0.5 for i in range(100)]
+    trial.set_user_attr("signed_residuals", errors)
+    return sum(e**2 for e in errors)
+```
+
+Use a fixed order and length for the vectors. Signed residuals take priority when both attributes are present. Missing, invalid or inconsistent rows trigger the scalar model. Keep at least two numerical parameters common to every trial. Optuna samples categorical parameters and parameters outside the shared space independently.
+
+### Start from a known configuration and stop at a target
+
+Use `x0` to center the search on a previous solution. To score that solution first, also queue it with `study.enqueue_trial`. It counts toward the trial budget. This example uses the `sphere` objective above and stops as soon as a trial reaches the target.
+
+```python
+def stop_at_target(study: optuna.Study, trial: optuna.trial.FrozenTrial) -> None:
+    if trial.value is not None and trial.value <= 1e-3:
+        study.stop()
+
+
+start = {f"x{i}": 0.0 for i in range(100)}
+study = optuna.create_study(sampler=JanusSampler(seed=0, x0=start))
+study.enqueue_trial(start)
+study.optimize(sphere, n_trials=680, callbacks=[stop_at_target])
+print(len(study.trials), study.best_value)
+```
+
+### Reproduce the comparison
+
+From a registry checkout, run the two feedback modes on the same 100-D objective. Both start with 17 random points. Add `--stop-at-target` to either example command to stop at a loss of 0.001 or less. The comparison uses the full budget. Matplotlib and Pillow are needed only for the animation. The CSV covers all four rows of the table.
+
+```shell
+python package/samplers/janus/example.py
+python package/samplers/janus/example.py --scalar
+python -m pip install "matplotlib>=3.7" "pillow>=9.1"
+python package/samplers/janus/visualize.py --runs 10 --csv sphere.csv
+```
+
+## APIs
+
+`JanusSampler` implements Optuna’s single-objective sampler interface. Start with `seed` and `n_startup_trials`. The remaining settings control the host, the local fit and how many candidates JANUS proposes.
+
+### CMA-ES and initialization
+
+- `seed` controls the independent sampler, EvoTorch and exploration draws.
+- `n_startup_trials` defaults to 1. Set it to the population size for a full random first generation.
+- `cma_opts={"popsize": 17}` sets the population size explicitly.
+- `x0` sets the initial mean by parameter name. Unspecified coordinates start at the midpoint.
+- `sigma0` sets the initial step in normalized coordinates. By default this is one sixth of the smallest normalized range.
+- `independent_sampler` handles startup trials and parameters outside the shared numerical space. It defaults to `RandomSampler`.
+- `n_jobs` sets the number of optimizer states. Use one worker for reproducible sequential runs.
+
+### Local model and candidate generation
+
+- `fuse_every` overrides the fit interval. By default, JANUS fits every generation for signed residuals and every fourth generation for scalar scores or squared losses. `gn_window` and `fuse_start` control the history length and warm-up.
+- `kappa` limits the step length in CMA-ES coordinates. Set `gn_ridge` or `gn_lambda` explicitly to use the earlier regularized Jacobian fit with signed errors. These settings control ridge regularization and step damping, respectively.
+- `pseudo_mode="interpolate"` is the default for scalar scores. Its automatic window holds up to `max(80, 2 * dimension, popsize)` observations. Choose `linear` for a local slope estimate. The other options are `quadratic`, `diag_quadratic`, `pca_quadratic` and `diag_pca_quadratic`.
+- `pseudo_target` selects the score transform. `pca_k` sets the dimension for PCA-based models.
+- `cmix_mode` selects `portfolio` (default), `candidates` or `reshape` when a residual metric is available. The first two draw inverse-curvature candidates. The last one blends curvature into the host covariance. Scalar interpolation leaves exploration to CMA-ES.
+- `cmix_candidate_frac` controls the fraction of exploration candidates (default 0.4). `cmix_candidate_center` selects `mean`, `best`, `elite` or `archive`.
+- `cmix_lambda` damps the inverse-curvature metric. In reshape mode, `cmix_w` controls the blend. Its automatic value depends on `cmix_w_base`, the available components and the search dimension.
+- `verbose=True` enables periodic diagnostics.
 
 ## Others
 
-This sampler is the single-objective component of JANUS (Jacobian-Aligned Newton-Unified Search). See the `janus_moo` package for the multi-objective (NSGA-II) counterpart.
+See the [JANUS repository](https://github.com/hongyuanyu/JANUS) for additional examples and [JANUS for NSGA-II](https://hub.optuna.org/samplers/janus_moo/) for multi-objective studies.
 
 ### Reference
 
-Hongyuan Yu, Pufan Xu, Jiaojiao Yi, Yiding Tian, Mingrui Sun, Jiayuan Lu, and Changyuan Wen. 2026. JANUS: Online Jacobian-Aligned Infill for Black-Box Optimization. arXiv preprint arXiv:2608.22862.
+Hongyuan Yu, Pufan Xu, Jiaojiao Yi, Yiding Tian, Mingrui Sun, Jiayuan Lu, and Changyuan Wen. 2026. [JANUS: Online Jacobian-Aligned Infill for Black-Box Optimization](https://arxiv.org/abs/2608.22862).
 
 ### Bibtex
 
