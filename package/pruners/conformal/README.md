@@ -39,6 +39,7 @@ trials and saved 63%, so it costs less in total once a pruned good trial costs m
   - `predictor`: a causal forecaster of the final value from the curve so far. Default: the latest reported value.
 - `ConformalPruner.from_curves(curves, steps, *, maximize=False, **kw)`: a pruner calibrated offline on a previous sweep's completed curves, so it prunes from the first trial.
 - `KillRule`: the underlying numpy rule, usable without Optuna.
+- `calibration_size(alpha=0.05, good_fraction=None, guarantee="joint", confidence=0.95)`: smallest number of completed calibration runs needed for a usable threshold before running a sweep.
 
 Every calibration trial must report on the same step grid. The final outcome is the last reported intermediate value rather than `trial.value`.
 
@@ -90,6 +91,8 @@ A later, exploratory comparison ran every pruner over a whole sweep of the same 
 Regret is the best surviving final loss minus the best in the pool. Final losses in this pool span only 2.1575 to 2.2170, so the good trials are close to interchangeable and pruning most of them costs a sweep almost nothing.
 
 Against `MedianPruner` with 18 warmup steps, the joint rule saved more compute and pruned fewer than half as many good trials. Against `SuccessiveHalvingPruner` it is a trade. The break-even is the extra compute successive halving saved, in full trials, divided by the extra good trials it pruned: (0.878 − 0.629) × 400 / ((0.794 − 0.266) × 65) = 2.9 full trials for the joint rule, and 4.7 for the conditional one. Above that cost per pruned good trial, this pruner is cheaper in total.
+
+On LCBench (35 tabular tasks, pre-registered fleet bar where 80% of runs pass), tuned patience stopping skipped 65.5% of evaluations against 10.8% for this pruner at a similar good-stopped rate (3.9% vs 3.6%), because most LCBench runs plateau early. On the 400 LoRA runs above, whose loss keeps falling until the end, patience skipped little (8.1%–15.6%). See the [surestop](https://github.com/ACNoonan/surestop) README for full tables and tamper-checked reproduction scripts.
 
 ### Reference
 
