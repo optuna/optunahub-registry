@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import math
 from pathlib import Path
+import pickle
 from typing import Any
 
 import optuna
@@ -10,6 +13,10 @@ from optuna.distributions import BaseDistribution
 from optuna.distributions import CategoricalDistribution
 from optuna.distributions import FloatDistribution
 from optuna.distributions import IntDistribution
+from optuna.samplers import BaseSampler
+from optuna.testing.pytest_samplers import BasicSamplerTestCase
+from optuna.testing.pytest_samplers import MultiObjectiveSamplerTestCase
+from optuna.testing.pytest_samplers import RelativeSamplerTestCase
 import optunahub
 import pytest
 
@@ -23,14 +30,133 @@ GarsSampler: Any = optunahub.load_local_module(
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
 
+class TestOfficialOptunaSamplerSuite(
+    BasicSamplerTestCase,
+    MultiObjectiveSamplerTestCase,
+    RelativeSamplerTestCase,
+):
+    @pytest.fixture
+    def sampler(self) -> Callable[[], BaseSampler]:
+        return lambda: GarsSampler(seed=0)
+
+
 def _sphere(trial: optuna.Trial) -> float:
     xs = [trial.suggest_float(f"x{i}", -5.0, 5.0) for i in range(5)]
     return sum((x - 1.0) ** 2 for x in xs)
 
 
-def test_n_pop_validation() -> None:
-    with pytest.raises(ValueError, match="n_pop must be >= 2"):
-        GarsSampler(n_pop=1)
+def test_constructor_validation_and_crossover_warnings() -> None:
+    for bad_kwargs in (
+        {"n_pop": 1},
+        {"n_pop": True},
+        {"n_breed": 0},
+        {"n_breed": False},
+        {"n_mutate": 0},
+        {"n_partitions": 0},
+        {"n_partitions": True},
+        {"algorithm": "typo"},
+        {"moo_algorithm": "typo"},
+        {"crossover": "typo"},
+        {"mutation": "typo"},
+        {"pso_topology": "typo"},
+        {"mutation_sigma": 0.0},
+        {"mutation_sigma": -0.5},
+        {"mutation_sigma": math.nan},
+        {"mutation_sigma": math.inf},
+        {"mutation_sigma": True},
+    ):
+        with pytest.raises(ValueError):
+            GarsSampler(**bad_kwargs)
+
+    with pytest.raises(TypeError):
+        GarsSampler(search_space={"x": object()})
+
+    # Crossover domain mismatch warns cleanly and falls back instead of crashing mid-study
+    study_disc = optuna.create_study(sampler=GarsSampler(n_pop=4, crossover="sbx", seed=0))
+    with pytest.warns(UserWarning, match="pure discrete"):
+        study_disc.optimize(lambda t: float(t.suggest_int("k", 0, 5)), n_trials=6)
+
+    study_cont = optuna.create_study(sampler=GarsSampler(n_pop=4, crossover="one_point", seed=0))
+    with pytest.warns(UserWarning, match="pure discrete"):
+        study_cont.optimize(lambda t: t.suggest_float("x", -1.0, 1.0) ** 2, n_trials=6)
+
+
+def test_nan_constraints_rejected() -> None:
+    study_fn = optuna.create_study(
+        sampler=GarsSampler(
+            n_pop=4,
+            constraints_func=lambda _tr: [0.0, math.nan],
+            seed=0,
+        )
+    )
+    with pytest.raises(ValueError, match="Constraint values cannot be NaN"):
+        study_fn.optimize(lambda t: t.suggest_float("x", -1.0, 1.0) ** 2, n_trials=2)
+
+    def bad_sys_attr_obj(trial: optuna.Trial) -> float:
+        x = trial.suggest_float("x", -1.0, 1.0)
+        trial.study._storage.set_trial_system_attr(trial._trial_id, "constraints", [math.nan])
+        return x * x
+
+    study_sys = optuna.create_study(sampler=GarsSampler(n_pop=4, seed=0))
+    with pytest.raises(ValueError, match="Constraint values cannot be NaN"):
+        study_sys.optimize(bad_sys_attr_obj, n_trials=2)
+
+    if hasattr(optuna.Trial, "set_constraint"):
+
+        def bad_v5_obj(trial: optuna.Trial) -> float:
+            x = trial.suggest_float("x", -1.0, 1.0)
+            trial.set_constraint("c0", math.nan)
+            return x * x
+
+        study_v5 = optuna.create_study(sampler=GarsSampler(n_pop=4, seed=0))
+        with pytest.raises(ValueError, match="NaN"):
+            study_v5.optimize(bad_v5_obj, n_trials=2)
+
+
+def test_pickle_mid_study_and_multithreaded_n_jobs() -> None:
+    sampler = GarsSampler(algorithm="cmaes", n_pop=6, seed=42)
+    study = optuna.create_study(sampler=sampler)
+    study.optimize(_sphere, n_trials=10)
+    assert sampler._runtime is not None
+
+    restored = pickle.loads(pickle.dumps(sampler))
+    study.sampler = restored
+    study.optimize(_sphere, n_trials=14)
+    assert len(study.trials) == 24
+
+    mt_study = optuna.create_study(sampler=GarsSampler(algorithm="cmaes", n_pop=8, seed=7))
+    mt_study.optimize(_sphere, n_trials=40, n_jobs=4)
+    assert len(mt_study.trials) == 40
+
+
+def test_multi_study_isolation_enqueue_trial_and_single_dist_cmaes() -> None:
+    shared = GarsSampler(algorithm="cmaes", n_pop=6, seed=0)
+    s1 = optuna.create_study(sampler=shared)
+    s1.optimize(_sphere, n_trials=5)
+    rt1 = shared._runtime
+    assert rt1 is not None
+
+    s2 = optuna.create_study(sampler=shared)
+    s2.enqueue_trial({"x0": 1.0})
+    s2.optimize(_sphere, n_trials=10)
+    assert shared._runtime is not None
+    assert shared._runtime is not rt1
+    assert s2.trials[0].params["x0"] == 1.0
+
+    # Constant 1-value distributions should not downgrade ContinuousAskTell (CMA-ES) to MixedGA
+    cma_sampler = GarsSampler(algorithm="cmaes", seed=12)
+    s_const = optuna.create_study(sampler=cma_sampler)
+
+    def sphere_with_constants(trial: optuna.Trial) -> float:
+        cf = trial.suggest_float("const_f", 1.5, 1.5)
+        ci = trial.suggest_int("const_i", 3, 3)
+        cc = trial.suggest_categorical("const_c", ["fixed"])
+        assert cf == 1.5 and ci == 3 and cc == "fixed"
+        return _sphere(trial)
+
+    s_const.optimize(sphere_with_constants, n_trials=40)
+    assert cma_sampler._runtime is not None
+    assert type(cma_sampler._runtime.engine).__name__ == "ContinuousAskTell"
 
 
 def test_continuous_algorithms_and_beats_random() -> None:
@@ -154,7 +280,10 @@ def test_multi_objective_algorithms() -> None:
         assert len(study.best_trials) >= 2
 
     # Discrete and mixed multi-objective
-    space_d = {"a": IntDistribution(0, 4), "c": CategoricalDistribution(["u", "v"])}
+    space_d: dict[str, BaseDistribution] = {
+        "a": IntDistribution(0, 4),
+        "c": CategoricalDistribution(["u", "v"]),
+    }
     study_d = optuna.create_study(
         directions=["minimize", "maximize"],
         sampler=GarsSampler(search_space=space_d, n_pop=8, seed=9),
