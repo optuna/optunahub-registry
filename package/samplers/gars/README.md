@@ -46,7 +46,7 @@ license: MIT License
 Requires Python `>= 3.11` (prebuilt wheels are published on PyPI for Linux `x86_64`, macOS `arm64`, and Windows `amd64`; other platforms build from source via Cargo):
 
 ```bash
-pip install "gars>=0.12.1" optuna optunahub
+pip install "gars>=0.12.2" optuna optunahub
 ```
 
 Or from the OptunaHub requirements URL once published:
@@ -204,7 +204,7 @@ Caveats: when each trial is expensive and the budget is small (`<= 50-100` trial
 ### Test
 
 ```bash
-pip install "gars>=0.12.1" optuna optunahub pytest
+pip install "gars>=0.12.2" optuna optunahub pytest
 pytest package/samplers/gars
 ```
 
