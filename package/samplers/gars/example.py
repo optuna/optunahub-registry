@@ -2,26 +2,24 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
-
 import optuna
 import optunahub
 
 
-def _load_gars_module() -> Any:
-    local_root = Path(__file__).resolve().parents[2]
-    if (local_root / "samplers" / "gars" / "__init__.py").exists():
-        return optunahub.load_local_module(
-            package="samplers/gars",
-            registry_root=str(local_root),
-        )
-    return optunahub.load_module(package="samplers/gars")
+package_name = "samplers/gars"
+test_local = False
+
+if test_local:
+    mod = optunahub.load_local_module(
+        package=package_name,
+        registry_root="./package",
+    )
+else:
+    mod = optunahub.load_module(package=package_name)
 
 
 def main() -> None:
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    mod = _load_gars_module()
     gars_sampler_cls = mod.GarsSampler
 
     # 1. Continuous optimization with Rust CMA-ES
@@ -37,26 +35,35 @@ def main() -> None:
     print(f"Continuous CMA-ES best value: {study_c.best_value:.6f}")
 
     # 2. Mixed discrete/categorical + continuous constrained optimization
+    use_v5_constraint = hasattr(optuna.Trial, "set_constraint")
+
     def mixed_obj(trial: optuna.Trial) -> float:
         k = trial.suggest_int("k", 1, 5)
         mode = trial.suggest_categorical("mode", ["fast", "accurate"])
         x = trial.suggest_float("x", 0.1, 4.0)
+        if use_v5_constraint:
+            trial.set_constraint("budget", float(k) + x - 6.0)
         bonus = 1.5 if mode == "accurate" else 0.0
         return -(2.0 * k + 3.0 * x + bonus)
 
+    c_func = (
+        None
+        if use_v5_constraint
+        else (lambda t: [float(t.params["k"]) + float(t.params["x"]) - 6.0])
+    )
     study_m = optuna.create_study(
         direction="minimize",
         sampler=gars_sampler_cls(
             n_pop=16,
             crossover="sbx",
-            constraints_func=lambda t: [float(t.params["k"]) + float(t.params["x"]) - 6.0],
+            constraints_func=c_func,
             seed=7,
         ),
     )
     study_m.optimize(mixed_obj, n_trials=80)
     print(f"Mixed constrained best value: {study_m.best_value:.4f}")
 
-    # 3. Multi-objective optimization (NSGA-II / MOEA/D / NSGA-III)
+    # 3. Multi-objective optimization (NSGA-II / NSGA-III / MOEA/D)
     def bi_obj(trial: optuna.Trial) -> tuple[float, float]:
         x = trial.suggest_float("x", 0.0, 1.0)
         y = trial.suggest_float("y", 0.0, 1.0)

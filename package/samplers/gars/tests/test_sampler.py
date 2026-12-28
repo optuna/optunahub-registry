@@ -17,6 +17,7 @@ from optuna.samplers import BaseSampler
 from optuna.testing.pytest_samplers import BasicSamplerTestCase
 from optuna.testing.pytest_samplers import MultiObjectiveSamplerTestCase
 from optuna.testing.pytest_samplers import RelativeSamplerTestCase
+from optuna.trial import TrialState
 import optunahub
 import pytest
 
@@ -45,7 +46,7 @@ def _sphere(trial: optuna.Trial) -> float:
     return sum((x - 1.0) ** 2 for x in xs)
 
 
-def test_constructor_validation_and_crossover_warnings() -> None:
+def test_constructor_validation_and_warnings() -> None:
     for bad_kwargs in (
         {"n_pop": 1},
         {"n_pop": True},
@@ -70,6 +71,8 @@ def test_constructor_validation_and_crossover_warnings() -> None:
 
     with pytest.raises(TypeError):
         GarsSampler(search_space={"x": object()})
+    with pytest.raises(TypeError):
+        GarsSampler(independent_sampler=object())
 
     # Crossover domain mismatch warns cleanly and falls back instead of crashing mid-study
     study_disc = optuna.create_study(sampler=GarsSampler(n_pop=4, crossover="sbx", seed=0))
@@ -80,8 +83,143 @@ def test_constructor_validation_and_crossover_warnings() -> None:
     with pytest.warns(UserWarning, match="pure discrete"):
         study_cont.optimize(lambda t: t.suggest_float("x", -1.0, 1.0) ** 2, n_trials=6)
 
+    # Explicit non-default algorithm warns when study is discrete/mixed or multi-objective
+    study_pso_disc = optuna.create_study(sampler=GarsSampler(n_pop=4, algorithm="pso", seed=0))
+    with pytest.warns(UserWarning, match="only applies to pure continuous"):
+        study_pso_disc.optimize(lambda t: float(t.suggest_int("k", 0, 10)), n_trials=4)
 
-def test_nan_constraints_rejected() -> None:
+
+def test_no_trial1_duplicate_and_full_warm_start_advances_generation() -> None:
+    for algo in ("cmaes", "sep-cmaes", "pso", "ga"):
+        st = optuna.create_study(sampler=GarsSampler(algorithm=algo, n_pop=6, seed=42))
+        st.optimize(_sphere, n_trials=3)
+        assert st.trials[0].params != st.trials[1].params
+
+    st_disc = optuna.create_study(sampler=GarsSampler(n_pop=6, seed=42))
+    st_disc.optimize(
+        lambda t: float(t.suggest_int("a", 0, 10_000) + t.suggest_int("b", 0, 10_000)),
+        n_trials=3,
+    )
+    assert st_disc.trials[0].params != st_disc.trials[1].params
+
+    st_moo = optuna.create_study(
+        directions=["minimize", "minimize"],
+        sampler=GarsSampler(moo_algorithm="nsga2", n_pop=6, seed=42),
+    )
+    st_moo.optimize(
+        lambda t: (t.suggest_float("x", 0.0, 1.0), t.suggest_float("y", 0.0, 1.0)),
+        n_trials=3,
+    )
+    assert st_moo.trials[0].params != st_moo.trials[1].params
+
+    # Attaching GarsSampler(n_pop=6) to a study that already has >= 6 COMPLETE trials
+    # immediately advances to Generation 1 without re-evaluating existing trials.
+    base_study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+    base_study.optimize(_sphere, n_trials=8)
+    existing_params = [dict(tr.params) for tr in base_study.trials]
+
+    warm_sampler = GarsSampler(algorithm="ga", n_pop=6, seed=99)
+    base_study.sampler = warm_sampler
+    base_study.optimize(_sphere, n_trials=2)
+    assert warm_sampler._runtime is not None
+    assert warm_sampler._runtime.gen_id == 1
+    assert dict(base_study.trials[8].params) not in existing_params
+
+
+def test_parallel_overflow_falls_back_to_independent_without_duplicates() -> None:
+    space: dict[str, BaseDistribution] = {
+        "x": FloatDistribution(-10.0, 10.0),
+        "y": FloatDistribution(-10.0, 10.0),
+    }
+    sampler = GarsSampler(search_space=space, algorithm="cmaes", n_pop=4, seed=123)
+    study = optuna.create_study(sampler=sampler)
+
+    asked = [study.ask(fixed_distributions=space) for _ in range(10)]
+    coords = [(tr.params["x"], tr.params["y"]) for tr in asked]
+    assert len(set(coords)) == 10
+    for tr in asked:
+        study.tell(tr, tr.params["x"] ** 2 + tr.params["y"] ** 2)
+
+
+def test_stepped_float_and_log_int_boundary_bins_unbiased() -> None:
+    space: dict[str, BaseDistribution] = {
+        "s": FloatDistribution(0.0, 1.0, step=0.5),
+        "li": IntDistribution(1, 4, log=True),
+    }
+    # Sample Generation 0 across many seeds to verify uniform boundary coverage on {0.0, 0.5, 1.0}
+    counts = {0.0: 0, 0.5: 0, 1.0: 0}
+    li_seen: set[int] = set()
+    for seed in range(60):
+        sampler = GarsSampler(search_space=space, algorithm="ga", n_pop=12, seed=seed)
+        study = optuna.create_study(sampler=sampler)
+        for _ in range(12):
+            tr = study.ask(fixed_distributions=space)
+            counts[float(tr.params["s"])] += 1
+            li_seen.add(int(tr.params["li"]))
+
+    total = sum(counts.values())
+    for val, cnt in counts.items():
+        frac = cnt / total
+        assert 0.27 <= frac <= 0.39, f"Boundary bias on step value {val}: {frac:.3f}"
+    assert li_seen == {1, 2, 3, 4}
+
+
+def test_custom_independent_sampler_and_stalled_running_trial_inference() -> None:
+    ind_calls = {"sample": 0, "after": 0, "reseed": 0}
+
+    class TrackingIndependent(optuna.samplers.RandomSampler):
+        def sample_independent(
+            self,
+            study: optuna.Study,
+            trial: optuna.trial.FrozenTrial,
+            param_name: str,
+            param_distribution: BaseDistribution,
+        ) -> Any:
+            ind_calls["sample"] += 1
+            return super().sample_independent(study, trial, param_name, param_distribution)
+
+        def after_trial(
+            self,
+            study: optuna.Study,
+            trial: optuna.trial.FrozenTrial,
+            state: TrialState,
+            values: Any,
+        ) -> None:
+            ind_calls["after"] += 1
+            super().after_trial(study, trial, state, values)
+
+        def reseed_rng(self) -> None:
+            ind_calls["reseed"] += 1
+            super().reseed_rng()
+
+    sampler = GarsSampler(
+        n_pop=4,
+        independent_sampler=TrackingIndependent(seed=0),
+        warn_independent_sampling=True,
+        seed=0,
+    )
+    study = optuna.create_study(sampler=sampler)
+
+    # Create a permanently RUNNING trial at index 0 to simulate a crashed worker,
+    # then complete trials after it and verify infer_relative_search_space does not stall.
+    stalled = study.ask({"x": FloatDistribution(-2.0, 2.0), "y": FloatDistribution(-2.0, 2.0)})
+    assert study.trials[stalled.number].state == TrialState.RUNNING
+
+    def cond_obj(trial: optuna.Trial) -> float:
+        x = trial.suggest_float("x", -2.0, 2.0)
+        y = trial.suggest_float("y", -2.0, 2.0)
+        extra = trial.suggest_float("cond", 0.0, 1.0) if trial.number % 2 == 0 else 0.0
+        return x * x + y * y + extra
+
+    study.optimize(cond_obj, n_trials=8)
+    assert sampler._runtime is not None
+    assert ind_calls["sample"] >= 3
+    assert ind_calls["after"] >= 8
+    sampler.reseed_rng()
+    assert ind_calls["reseed"] == 1
+
+
+def test_nan_and_pruned_constraints_handling() -> None:
     study_fn = optuna.create_study(
         sampler=GarsSampler(
             n_pop=4,
@@ -91,6 +229,25 @@ def test_nan_constraints_rejected() -> None:
     )
     with pytest.raises(ValueError, match="Constraint values cannot be NaN"):
         study_fn.optimize(lambda t: t.suggest_float("x", -1.0, 1.0) ** 2, n_trials=2)
+    # Match Optuna's _process_constraints_after_trial: None written on NaN failure
+    assert study_fn.trials[0].system_attrs.get("constraints") is None
+
+    # Pruned trials still persist constraints_func output to system_attrs["constraints"]
+    study_pruned = optuna.create_study(
+        sampler=GarsSampler(
+            n_pop=4,
+            constraints_func=lambda tr: [float(tr.params["x"]) - 0.5],
+            seed=0,
+        )
+    )
+
+    def prune_obj(trial: optuna.Trial) -> float:
+        _ = trial.suggest_float("x", 0.0, 2.0)
+        raise optuna.TrialPruned
+
+    study_pruned.optimize(prune_obj, n_trials=1)
+    assert study_pruned.trials[0].state == TrialState.PRUNED
+    assert isinstance(study_pruned.trials[0].system_attrs.get("constraints"), tuple)
 
     def bad_sys_attr_obj(trial: optuna.Trial) -> float:
         x = trial.suggest_float("x", -1.0, 1.0)
@@ -276,7 +433,7 @@ def test_multi_objective_algorithms() -> None:
             directions=["minimize", "minimize"],
             sampler=GarsSampler(moo_algorithm=moo, n_partitions=4, n_pop=10, seed=5),
         )
-        study.optimize(zdt_like, n_trials=35)
+        study.optimize(zdt_like, n_trials=50)
         assert len(study.best_trials) >= 2
 
     # Discrete and mixed multi-objective

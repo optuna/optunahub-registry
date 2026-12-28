@@ -11,11 +11,11 @@ license: MIT License
 
 `samplers/gars` wraps the Rust optimization library [`gars`](https://github.com/KengoA/gars) as an Optuna sampler (`GarsSampler`). It picks an ask-tell solver automatically based on your study's parameter types and number of objectives:
 
-- **Continuous single-objective**: IPOP `cmaes` (default), diagonal `sep-cmaes`, `pso` (`gbest` or `lbest` ring topology), and real-coded `ga` (SBX or BLX-alpha crossover, Gaussian or polynomial mutation).
-- **Discrete and categorical**: integer genetic algorithm with tournament or roulette selection.
+- **Continuous single-objective**: IPOP `cmaes` (default), diagonal `sep-cmaes`, `pso` (`gbest` or `lbest` ring topology), and real-coded `ga` (SBX, BLX-alpha, blend, or uniform crossover; Gaussian or polynomial mutation).
+- **Discrete and categorical**: integer genetic algorithm with tournament selection.
 - **Mixed search spaces**: evolves categorical, integer, log-scale, stepped, and float parameters together without one-hot encoding.
 - **Multi-objective**: `nsga2` (default), `nsga3`, and `moead` across discrete, continuous, and mixed spaces.
-- **Constraints**: feasibility-first constraint handling (`<= 0` feasible) via `constraints_func`, Optuna 5.0 `trial.set_constraint` (including `optunahub.benchmarks.BaseProblem`), or `system_attrs["constraints"]`.
+- **Constraints**: feasibility-first constraint handling (`<= 0` feasible) via Optuna 5.0 `trial.set_constraint` (including `optunahub.benchmarks.BaseProblem`), `constraints_func`, or `system_attrs["constraints"]`.
 
 ## Class or Function Names
 
@@ -23,21 +23,27 @@ license: MIT License
 
 ## APIs
 
-- `GarsSampler(*, search_space=None, n_pop=None, n_breed=None, n_mutate=None, algorithm="cmaes", moo_algorithm="nsga2", n_partitions=12, crossover=None, mutation="gaussian", mutation_sigma=None, pso_topology="gbest", seed=None, constraints_func=None, eliminate_duplicates=False)`
+- `GarsSampler(*, search_space=None, n_pop=None, n_breed=None, n_mutate=None, algorithm="cmaes", moo_algorithm="nsga2", n_partitions=12, crossover=None, mutation="gaussian", mutation_sigma=None, pso_topology="gbest", seed=None, constraints_func=None, eliminate_duplicates=False, independent_sampler=None, warn_independent_sampling=True)`
   - `search_space`: Optional `dict[str, BaseDistribution]`. If omitted, the search space is inferred from completed trials.
   - `n_pop`: Population / batch size per generation (`>= 2`). Defaults to `4 + floor(3 * ln(d))` for single-objective `"cmaes"` / `"sep-cmaes"`, and `24` for other solvers.
+  - `n_breed`: Number of bred offspring per generation (`>= 1`). Defaults to `max(1, n_pop // 2)`.
+  - `n_mutate`: Number of mutated offspring per generation (`>= 1`). Defaults to `max(1, n_pop // 2)`.
   - `algorithm`: Single-objective continuous solver (`"cmaes"`, `"sep-cmaes"`, `"pso"`, or `"ga"`).
   - `moo_algorithm`: Multi-objective solver when optimizing 2 or more objectives (`"nsga2"`, `"nsga3"`, or `"moead"`).
-  - `n_partitions`: Number of Das-Dennis reference partitions used by `"nsga3"`.
-  - `crossover`: Crossover method (`"sbx"`, `"blx_alpha"`, `"uniform"`, `"one_point"`, or `"two_point"`).
+  - `n_partitions`: Number of Das-Dennis reference partitions used by `"nsga3"` (`>= 1`).
+  - `crossover`: Crossover method (`"sbx"`, `"blx_alpha"`, `"blend"`, `"uniform"`, `"one_point"`, or `"two_point"`).
   - `mutation`: Continuous mutation method (`"gaussian"` or `"polynomial"`).
   - `mutation_sigma`: Step size / initial CMA-ES sigma normalized to `[0, 1]^d`. Defaults to `0.15` for `"cmaes"` / `"sep-cmaes"` and `0.2` otherwise.
   - `pso_topology`: PSO neighborhood topology (`"gbest"` or `"lbest"`).
   - `seed`: Random seed. Defaults to `None`.
   - `constraints_func`: Optional callable taking a `FrozenTrial` and returning a sequence of floats (`<= 0.0` means feasible).
   - `eliminate_duplicates`: If `True`, resamples duplicate candidates within a generation.
+  - `independent_sampler`: Optional `BaseSampler` used for Trial 0, conditional parameters outside the shared search space, and excess parallel trials when `n_jobs > n_pop`. Defaults to `RandomSampler(seed=seed)`.
+  - `warn_independent_sampling`: If `True`, logs a warning when conditional parameters fall back to `independent_sampler`.
 
 ## Installation
+
+Requires Python `>= 3.11` (prebuilt wheels are published on PyPI for Linux `x86_64`, macOS `arm64`, and Windows `amd64`; other platforms build from source via Cargo):
 
 ```bash
 pip install "gars>=0.12.1" optuna optunahub
