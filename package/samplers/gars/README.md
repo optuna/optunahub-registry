@@ -51,21 +51,127 @@ pip install -r https://hub.optuna.org/samplers/gars/requirements.txt
 
 ## Example
 
+### Continuous Optimization (`cmaes`, `sep-cmaes`, `pso`, `ga`)
+
 ```python
 import optuna
 import optunahub
 
 
-def objective(trial: optuna.Trial) -> float:
-    xs = [trial.suggest_float(f"x{i}", -5.0, 10.0) for i in range(6)]
-    return sum(100.0 * (xs[i + 1] - xs[i] ** 2) ** 2 + (1.0 - xs[i]) ** 2 for i in range(5))
+mod = optunahub.load_module(package="samplers/gars")
+
+
+def rosenbrock(trial: optuna.Trial) -> float:
+    xs = [trial.suggest_float(f"x{i}", -5.0, 10.0) for i in range(10)]
+    return sum(100.0 * (xs[i + 1] - xs[i] ** 2) ** 2 + (1.0 - xs[i]) ** 2 for i in range(9))
+
+
+# Default IPOP CMA-ES (or pass algorithm="sep-cmaes" for 50D+, "pso", or "ga")
+study = optuna.create_study(
+    direction="minimize",
+    sampler=mod.GarsSampler(algorithm="cmaes", seed=42),
+)
+study.optimize(rosenbrock, n_trials=300)
+print(study.best_value, study.best_params)
+
+# Particle Swarm Optimization with ring (lbest) topology
+pso_study = optuna.create_study(
+    direction="minimize",
+    sampler=mod.GarsSampler(algorithm="pso", pso_topology="lbest", n_pop=24, seed=42),
+)
+pso_study.optimize(rosenbrock, n_trials=300)
+```
+
+### Discrete, Mixed-Variable & Constrained Optimization
+
+When a study mixes `suggest_int`, `suggest_categorical`, and `suggest_float`, `GarsSampler` automatically selects its joint integer/float genetic algorithm (or pure integer GA when all parameters are discrete). Constraints (`<= 0.0` means feasible) work with Optuna 5.0 `trial.set_constraint` as well as `constraints_func`:
+
+```python
+import optuna
+import optunahub
 
 
 mod = optunahub.load_module(package="samplers/gars")
-sampler = mod.GarsSampler(seed=42)
-study = optuna.create_study(direction="minimize", sampler=sampler)
-study.optimize(objective, n_trials=200)
+
+
+def design_objective(trial: optuna.Trial) -> float:
+    layers = trial.suggest_int("layers", 1, 8)
+    activation = trial.suggest_categorical("activation", ["relu", "gelu", "silu"])
+    lr = trial.suggest_float("lr", 1e-4, 1e-1, log=True)
+    width = trial.suggest_float("width", 16.0, 128.0, step=16.0)
+
+    # Feasibility constraint: layers * width <= 384 (values <= 0.0 are feasible)
+    trial.set_constraint("memory_budget", layers * width - 384.0)
+
+    act_bonus = 0.2 if activation == "gelu" else 0.0
+    return (lr - 3e-3) ** 2 - 0.01 * layers * (width / 64.0) - act_bonus
+
+
+# On Optuna 4.x, pass constraints_func=lambda t: [t.params["layers"] * t.params["width"] - 384.0]
+study = optuna.create_study(
+    direction="minimize",
+    sampler=mod.GarsSampler(n_pop=24, seed=42),
+)
+study.optimize(design_objective, n_trials=120)
 print(study.best_value, study.best_params)
+```
+
+### Multi-Objective Optimization (`nsga2`, `nsga3`, `moead`)
+
+For studies with two or more objectives, pass `moo_algorithm="nsga2"` (default), `"nsga3"` (with `n_partitions`), or `"moead"`:
+
+```python
+import math
+import optuna
+import optunahub
+
+
+mod = optunahub.load_module(package="samplers/gars")
+
+
+def zdt1(trial: optuna.Trial) -> tuple[float, float]:
+    xs = [trial.suggest_float(f"x{i}", 0.0, 1.0) for i in range(6)]
+    f1 = xs[0]
+    g = 1.0 + 9.0 * sum(xs[1:]) / 5.0
+    f2 = g * (1.0 - math.sqrt(f1 / g))
+    return f1, f2
+
+
+study = optuna.create_study(
+    directions=["minimize", "minimize"],
+    sampler=mod.GarsSampler(moo_algorithm="nsga2", n_pop=32, seed=42),
+)
+study.optimize(zdt1, n_trials=256)
+print(f"Pareto front size: {len(study.best_trials)}")
+```
+
+### Parallel Trials (`n_jobs`) & Checkpointing (`pickle`)
+
+`GarsSampler` is thread-safe under multi-threaded `study.optimize(..., n_jobs=...)` and can be checkpointed mid-study with `pickle`:
+
+```python
+import pickle
+import optuna
+import optunahub
+
+
+mod = optunahub.load_module(package="samplers/gars")
+sampler = mod.GarsSampler(algorithm="cmaes", n_pop=12, seed=42)
+
+study = optuna.create_study(direction="minimize", sampler=sampler)
+study.optimize(
+    lambda t: sum(t.suggest_float(f"x{i}", -5.0, 5.0) ** 2 for i in range(4)),
+    n_trials=48,
+    n_jobs=4,
+)
+
+# Save and restore active sampler state (including Rust population / covariance state)
+checkpoint = pickle.dumps(sampler)
+study.sampler = pickle.loads(checkpoint)
+study.optimize(
+    lambda t: sum(t.suggest_float(f"x{i}", -5.0, 5.0) ** 2 for i in range(4)),
+    n_trials=24,
+)
 ```
 
 ## Others
