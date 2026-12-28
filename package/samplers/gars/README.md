@@ -11,8 +11,8 @@ license: MIT License
 
 `samplers/gars` wraps the Rust optimization library [`gars`](https://github.com/KengoA/gars) as an Optuna sampler (`GarsSampler`). It picks an ask-tell solver automatically based on your study's parameter types and number of objectives:
 
-- **Continuous single-objective**: IPOP `cmaes` (default), diagonal `sep-cmaes`, `pso` (`gbest` or `lbest` ring topology), and real-coded `ga` (SBX, BLX-alpha, blend, or uniform crossover; Gaussian or polynomial mutation).
-- **Discrete and categorical**: integer genetic algorithm with tournament selection.
+- **Continuous single-objective**: IPOP `cmaes` (default), diagonal `sep-cmaes`, `pso` (`gbest` or `lbest` ring topology), and real-coded `ga` (SBX, BLX-alpha / blend, DE, or uniform crossover; Gaussian or polynomial mutation).
+- **Discrete and categorical**: integer genetic algorithm with elitist selection.
 - **Mixed search spaces**: evolves categorical, integer, log-scale, stepped, and float parameters together without one-hot encoding.
 - **Multi-objective**: `nsga2` (default), `nsga3`, and `moead` across discrete, continuous, and mixed spaces.
 - **Constraints**: feasibility-first constraint handling (`<= 0` feasible) via Optuna 5.0 `trial.set_constraint` (including `optunahub.benchmarks.BaseProblem`), `constraints_func`, or `system_attrs["constraints"]`.
@@ -31,7 +31,7 @@ license: MIT License
   - `algorithm`: Single-objective continuous solver (`"cmaes"`, `"sep-cmaes"`, `"pso"`, or `"ga"`).
   - `moo_algorithm`: Multi-objective solver when optimizing 2 or more objectives (`"nsga2"`, `"nsga3"`, or `"moead"`).
   - `n_partitions`: Number of Das-Dennis reference partitions used by `"nsga3"` (`>= 1`).
-  - `crossover`: Crossover method (`"sbx"`, `"blx_alpha"`, `"blend"`, `"uniform"`, `"one_point"`, or `"two_point"`).
+  - `crossover`: Crossover method (`"sbx"`, `"blx_alpha"`, `"blend"`, `"de"`, `"uniform"`, `"one_point"`, or `"two_point"`).
   - `mutation`: Continuous mutation method (`"gaussian"` or `"polynomial"`).
   - `mutation_sigma`: Step size / initial CMA-ES sigma normalized to `[0, 1]^d`. Defaults to `0.15` for `"cmaes"` / `"sep-cmaes"` and `0.2` otherwise.
   - `pso_topology`: PSO neighborhood topology (`"gbest"` or `"lbest"`).

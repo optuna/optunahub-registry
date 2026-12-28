@@ -38,7 +38,7 @@ _MAX_DISCRETE_INT_SPAN = 10_000
 _VALID_ALGORITHMS = ("cmaes", "sep-cmaes", "pso", "ga")
 _VALID_MOO_ALGORITHMS = ("nsga2", "nsga3", "moead")
 _DISCRETE_CROSSOVERS = ("uniform", "one_point", "two_point")
-_CONTINUOUS_CROSSOVERS = ("sbx", "blx_alpha", "blend", "uniform")
+_CONTINUOUS_CROSSOVERS = ("sbx", "blx_alpha", "blend", "uniform", "de")
 _VALID_CROSSOVERS = _CONTINUOUS_CROSSOVERS + ("one_point", "two_point")
 _VALID_MUTATIONS = ("gaussian", "polynomial")
 _VALID_PSO_TOPOLOGIES = ("gbest", "lbest")
@@ -521,7 +521,7 @@ class GarsSampler(BaseSampler):
         if self._crossover is None:
             return "sbx"
         if self._crossover in _CONTINUOUS_CROSSOVERS:
-            return self._crossover
+            return "blend" if self._crossover == "blx_alpha" else self._crossover
         warnings.warn(
             f"crossover={self._crossover!r} is only supported on pure discrete spaces; "
             "falling back to 'sbx'.",

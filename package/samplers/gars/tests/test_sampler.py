@@ -322,6 +322,8 @@ def test_continuous_algorithms_and_beats_random() -> None:
         {"algorithm": "sep-cmaes"},
         {"algorithm": "pso", "pso_topology": "lbest", "n_pop": 12},
         {"algorithm": "ga", "crossover": "sbx", "mutation": "polynomial", "n_pop": 12},
+        {"algorithm": "ga", "crossover": "blx_alpha", "n_pop": 12},
+        {"algorithm": "ga", "crossover": "de", "n_pop": 12},
     ):
         study = optuna.create_study(sampler=GarsSampler(seed=42, **kwargs))
         study.optimize(_sphere, n_trials=150)
