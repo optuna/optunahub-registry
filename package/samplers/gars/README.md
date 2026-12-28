@@ -184,22 +184,61 @@ study.optimize(
 
 ### Benchmark vs. Matched Built-in Optuna Samplers
 
-The table below compares each algorithm in `GarsSampler` head-to-head against the corresponding built-in implementation in `optuna.samplers` with matched population sizes and reference partitions across 5 seeds (`100..104`, Optuna 5.0, Python 3.12, Linux x86_64). Each cell reports mean end-to-end `study.optimize(...)` runtime (including `InMemoryStorage`), mean best objective / feasible value / hypervolume, and the sampler call used:
+Each algorithm in `GarsSampler` is compared against the closest built-in sampler in `optuna.samplers`, with the same population size (and reference partitions for NSGA-III). Every pair was run on the same 20 seeds (`0..19`), so the two samplers can be compared seed by seed.
 
-| Algorithm Pair (matched settings, `runs=5`) | Workload                                                                   | `GarsSampler`                                                                      | Matched `optuna.samplers` (built-in)                                            | Speedup  |
-| ------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | -------- |
-| **CMA-ES** (`pop=10`)                       | **10D Rosenbrock** (min, `n_trials=300`)                                   | `117 ms` (`187.8`, `GarsSampler(algorithm="cmaes")`)                               | `526 ms` (`144.4`, `CmaEsSampler()`)                                            | **4.5x** |
-| **CMA-ES** (`pop=10`)                       | **10D Rosenbrock** (min, `n_trials=1000`)                                  | `356 ms` (`39.3`, `GarsSampler(algorithm="cmaes")`)                                | `1877 ms` (`7.7`, `CmaEsSampler()`)                                             | **5.3x** |
-| **sep-CMA-ES** (`pop=15`)                   | **50D Rosenbrock** (min, `n_trials=500`)                                   | `745 ms` (`30459.3`, `GarsSampler(algorithm="sep-cmaes")`)                         | `1736 ms` (`23175.8`, `CmaEsSampler(use_separable_cma=True)`)                   | **2.3x** |
-| **Real-coded GA** (`pop=50`)                | **10D Rastrigin** (min, `n_trials=500`)                                    | `184 ms` (`28.2`, `GarsSampler(algorithm="ga", n_pop=50)`)                         | `551 ms` (`26.7`, `NSGAIISampler(population_size=50)`)                          | **3.0x** |
-| **Constrained Discrete GA** (`pop=50`)      | **OptunaHub Multidim. Knapsack** (50 bin, 3 constr, max, `n_trials=500`)   | `1186 ms` (`1584.2`, `GarsSampler(n_pop=50)`, auto discrete GA)                    | `1997 ms` (`1613.6`, `NSGAIISampler(population_size=50)`)                       | **1.7x** |
-| **Constrained Mixed GA** (`pop=50`)         | **Mixed Pressure Vessel** (2 int + 2 float, 3 constr, min, `n_trials=500`) | `111 ms` (`9633.0`, `GarsSampler(n_pop=50, constraints_func=...)`, auto mixed GA)  | `403 ms` (`10561.4`, `NSGAIISampler(population_size=50, constraints_func=...)`) | **3.6x** |
-| **NSGA-II** (`pop=50`)                      | **10D ZDT1 2-Obj** (HV `ref=[1.1, 5.0]`, `n_trials=1000`)                  | `360 ms` (`4.950`, `GarsSampler(moo_algorithm="nsga2", n_pop=50)`)                 | `1139 ms` (`4.638`, `NSGAIISampler(population_size=50)`)                        | **3.2x** |
-| **NSGA-III** (`pop=50, div=3`)              | **10D DTLZ2 3-Obj** (HV `ref=[1.5]^3`, `n_trials=500`)                     | `186 ms` (`2.363`, `GarsSampler(moo_algorithm="nsga3", n_pop=50, n_partitions=3)`) | `562 ms` (`2.367`, `NSGAIIISampler(population_size=50, dividing_parameter=3)`)  | **3.0x** |
+How to read the tables:
 
-`GarsSampler` also provides algorithms that do not have a built-in `optuna.samplers` counterpart, including `GarsSampler(algorithm="pso", pso_topology="gbest" | "lbest")` for continuous single-objective search and `GarsSampler(moo_algorithm="moead")` for decomposition-based multi-objective optimization.
+- **Median [IQR]** is the best value at the end of the run (lower is better for minimization, higher is better for maximization and hypervolume). For constrained problems it is the best feasible value.
+- **Wins** counts the seeds where `GarsSampler` finished with the better result.
+- **p** is a two-sided paired Wilcoxon signed-rank test over the 20 seeds. Values below 0.05 mean the difference is unlikely to be noise. Larger values mean the two samplers are statistically tied.
+- **Runtime** is the mean wall-clock time of `study.optimize(...)` with `InMemoryStorage`, so it includes Optuna's own overhead.
 
-Caveats: when each trial is expensive and the budget is small (`<= 50-100` trials), built-in surrogate samplers (`TPESampler`, `GPSampler`) are usually more sample-efficient; and on longer unconstrained 10D runs (`1000` trials), built-in `CmaEsSampler` reaches a lower final value (`7.7` vs `39.3`) at ~5x the runtime.
+Environment: Optuna 5.0, Python 3.12, `gars==0.12.2`, Linux x86_64.
+
+#### Continuous, single-objective
+
+| Algorithm                   | Workload                    | `GarsSampler`                                                                   | Built-in                               | Gars median [IQR]    | Built-in median [IQR] | Gars wins | p       | Runtime (Gars vs built-in) |
+| --------------------------- | --------------------------- | ------------------------------------------------------------------------------- | -------------------------------------- | -------------------- | --------------------- | --------- | ------- | -------------------------- |
+| CMA-ES                      | 10D Rosenbrock, 300 trials  | `GarsSampler(algorithm="cmaes")`                                                | `CmaEsSampler()`                       | 103.1 [62.1, 202.1]  | 88.1 [73.9, 215.3]    | 10 / 20   | 0.784   | 138 vs 553 ms (4.0x)       |
+| CMA-ES                      | 10D Rosenbrock, 1000 trials | `GarsSampler(algorithm="cmaes")`                                                | `CmaEsSampler()`                       | 8.30 [7.11, 9.94]    | 8.22 [7.35, 8.67]     | 11 / 20   | 0.674   | 414 vs 2042 ms (4.9x)      |
+| sep-CMA-ES                  | 50D Rosenbrock, 500 trials  | `GarsSampler(algorithm="sep-cmaes")`                                            | `CmaEsSampler(use_separable_cma=True)` | 35546 [28966, 49434] | 26588 [17704, 32951]  | 7 / 20    | 0.008   | 836 vs 1894 ms (2.3x)      |
+| Real-coded GA (Gaussian)    | 10D Rastrigin, 500 trials   | `GarsSampler(algorithm="ga", n_pop=50)`                                         | `NSGAIISampler(population_size=50)`    | 23.2 [20.5, 28.2]    | 40.5 [34.1, 42.1]     | 18 / 20   | < 0.001 | 199 vs 605 ms (3.0x)       |
+| Real-coded GA (SBX + poly.) | 10D Rastrigin, 500 trials   | `GarsSampler(algorithm="ga", crossover="sbx", mutation="polynomial", n_pop=50)` | `NSGAIISampler(population_size=50)`    | 28.3 [22.4, 31.8]    | 40.5 [34.1, 42.1]     | 18 / 20   | 0.002   | 207 vs 620 ms (3.0x)       |
+
+#### Constrained
+
+| Algorithm   | Workload                                                                  | `GarsSampler`           | Built-in                            | Gars median [IQR]       | Built-in median [IQR]     | Gars wins | p     | Runtime (Gars vs built-in) |
+| ----------- | ------------------------------------------------------------------------- | ----------------------- | ----------------------------------- | ----------------------- | ------------------------- | --------- | ----- | -------------------------- |
+| Discrete GA | OptunaHub multidimensional knapsack (50 items, 3 constraints), 500 trials | `GarsSampler(n_pop=50)` | `NSGAIISampler(population_size=50)` | 1603.5 [1546.2, 1660.0] | 1612.0 [1570.5, 1636.2]   | 10 / 20   | 0.985 | 1257 vs 1950 ms (1.6x)     |
+| Mixed GA    | Pressure vessel (2 int + 2 float, 3 constraints), 500 trials              | `GarsSampler(n_pop=50)` | `NSGAIISampler(population_size=50)` | 8898.1 [7788.8, 9849.0] | 10666.9 [9564.0, 11756.5] | 17 / 20   | 0.002 | 132 vs 411 ms (3.1x)       |
+
+Both constrained problems report constraints with `trial.set_constraint(...)`, so neither sampler needs `constraints_func`. The knapsack runtime is dominated by the benchmark's own evaluation and storage, which is why the speedup is smaller there.
+
+#### Multi-objective (hypervolume)
+
+| Algorithm | Workload                                                   | `GarsSampler`                                                  | Built-in                                                   | Gars median [IQR]    | Built-in median [IQR] | Gars wins | p       | Runtime (Gars vs built-in) |
+| --------- | ---------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------- | -------------------- | --------------------- | --------- | ------- | -------------------------- |
+| NSGA-II   | 10D ZDT1, 2 objectives, 1000 trials, ref `[1.1, 5.0]`      | `GarsSampler(moo_algorithm="nsga2", n_pop=50)`                 | `NSGAIISampler(population_size=50)`                        | 4.982 [4.930, 5.027] | 4.640 [4.607, 4.690]  | 20 / 20   | < 0.001 | 424 vs 1285 ms (3.0x)      |
+| NSGA-III  | 10D DTLZ2, 3 objectives, 500 trials, ref `[1.5, 1.5, 1.5]` | `GarsSampler(moo_algorithm="nsga3", n_pop=50, n_partitions=3)` | `NSGAIIISampler(population_size=50, dividing_parameter=3)` | 2.378 [2.324, 2.475] | 2.333 [2.289, 2.398]  | 13 / 20   | 0.064   | 225 vs 683 ms (3.0x)       |
+
+#### Algorithms without a built-in counterpart
+
+PSO and MOEA/D have no direct equivalent in `optuna.samplers`, so they are shown next to `RandomSampler` on the same workloads and seeds. The `TPESampler` row is there as a reference point for the CMA-ES results above.
+
+| Sampler                                                        | Workload                   | Median [IQR]         | Runtime |
+| -------------------------------------------------------------- | -------------------------- | -------------------- | ------- |
+| `GarsSampler(algorithm="pso", pso_topology="lbest", n_pop=24)` | 10D Rastrigin, 500 trials  | 78.3 [72.0, 84.4]    | 229 ms  |
+| `RandomSampler()`                                              | 10D Rastrigin, 500 trials  | 96.0 [86.3, 101.3]   | 400 ms  |
+| `GarsSampler(moo_algorithm="moead", n_pop=50)`                 | 10D ZDT1, 1000 trials (HV) | 4.649 [4.600, 4.718] | 431 ms  |
+| `RandomSampler()`                                              | 10D ZDT1, 1000 trials (HV) | 3.230 [3.131, 3.281] | 819 ms  |
+| `GarsSampler(moo_algorithm="moead", n_pop=50)`                 | 10D DTLZ2, 500 trials (HV) | 2.309 [2.197, 2.368] | 218 ms  |
+| `TPESampler()`                                                 | 10D Rosenbrock, 300 trials | 246.9 [160.6, 620.2] | 3208 ms |
+
+#### Summary and caveats
+
+- On most workloads `GarsSampler` is about 2 to 5 times faster than the matched built-in sampler, and the final result is either statistically tied (CMA-ES, knapsack, NSGA-III) or better (GA on Rastrigin, pressure vessel, NSGA-II on ZDT1).
+- The one case where the built-in sampler is clearly better is sep-CMA-ES on 50D Rosenbrock with 500 trials (p = 0.008). If you rely on sep-CMA-ES in high dimensions with a short budget, `CmaEsSampler(use_separable_cma=True)` is the safer choice for now.
+- When each trial is expensive and the budget is small (roughly 100 trials or fewer), surrogate-based samplers such as `TPESampler` and `GPSampler` are usually more sample-efficient than any evolutionary method, including these.
 
 ### Test
 
