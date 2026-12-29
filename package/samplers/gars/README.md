@@ -46,7 +46,7 @@ license: MIT License
 Requires Python `>= 3.11` (prebuilt wheels are published on PyPI for Linux `x86_64`, macOS `arm64`, and Windows `amd64`; other platforms build from source via Cargo):
 
 ```bash
-pip install "gars>=0.12.3" optuna optunahub
+pip install "gars>=0.12.4" optuna optunahub
 ```
 
 Or from the OptunaHub requirements URL once published:
@@ -193,7 +193,7 @@ How to read the tables:
 - **p** is a two-sided paired Wilcoxon signed-rank test over the 20 seeds. Values below 0.05 mean the difference is unlikely to be noise. Larger values mean the two samplers are statistically tied.
 - **Runtime** is the mean wall-clock time of `study.optimize(...)` with `InMemoryStorage`, so it includes Optuna's own overhead.
 
-Environment: Optuna 5.0, Python 3.12, `gars==0.12.3`, Linux x86_64.
+Environment: Optuna 5.0, Python 3.12, `gars==0.12.4`, Linux x86_64.
 
 #### Continuous, single-objective
 
@@ -227,7 +227,8 @@ PSO and MOEA/D have no direct equivalent in `optuna.samplers`, so they are shown
 
 | Sampler                                                        | Workload                   | Median [IQR]         | Runtime |
 | -------------------------------------------------------------- | -------------------------- | -------------------- | ------- |
-| `GarsSampler(algorithm="pso", pso_topology="lbest", n_pop=24)` | 10D Rastrigin, 500 trials  | 78.3 [72.0, 84.4]    | 229 ms  |
+| `GarsSampler(algorithm="pso", pso_topology="lbest", n_pop=24)` | 10D Rastrigin, 500 trials  | 40.1 [33.1, 46.5]    | 216 ms  |
+| `GarsSampler(algorithm="pso", pso_topology="gbest", n_pop=24)` | 10D Rastrigin, 500 trials  | 32.7 [25.1, 39.6]    | 221 ms  |
 | `RandomSampler()`                                              | 10D Rastrigin, 500 trials  | 96.0 [86.3, 101.3]   | 400 ms  |
 | `GarsSampler(moo_algorithm="moead", n_pop=50)`                 | 10D ZDT1, 1000 trials (HV) | 4.649 [4.600, 4.718] | 431 ms  |
 | `RandomSampler()`                                              | 10D ZDT1, 1000 trials (HV) | 3.230 [3.131, 3.281] | 819 ms  |
@@ -242,7 +243,7 @@ PSO and MOEA/D have no direct equivalent in `optuna.samplers`, so they are shown
 ### Test
 
 ```bash
-pip install "gars>=0.12.3" optuna optunahub pytest
+pip install "gars>=0.12.4" optuna optunahub pytest
 pytest package/samplers/gars
 ```
 
