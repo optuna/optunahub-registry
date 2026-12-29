@@ -23,8 +23,8 @@ def _get_values_on_fixed_time_steps(
     log_time_scale: bool,
     n_steps: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    t_min = np.min(np.stack(cumtime_list))
-    t_max = np.max(np.stack(cumtime_list))
+    t_min = min(np.min(ct) for ct in cumtime_list)
+    t_max = max(np.max(ct) for ct in cumtime_list)
     if log_time_scale:
         ts = np.exp(np.linspace(np.log(t_min), np.log(t_max), num=n_steps))
     else:
