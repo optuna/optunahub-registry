@@ -46,7 +46,7 @@ license: MIT License
 Requires Python `>= 3.11` (prebuilt wheels are published on PyPI for Linux `x86_64`, macOS `arm64`, and Windows `amd64`; other platforms build from source via Cargo):
 
 ```bash
-pip install "gars>=0.12.2" optuna optunahub
+pip install "gars>=0.12.3" optuna optunahub
 ```
 
 Or from the OptunaHub requirements URL once published:
@@ -193,7 +193,7 @@ How to read the tables:
 - **p** is a two-sided paired Wilcoxon signed-rank test over the 20 seeds. Values below 0.05 mean the difference is unlikely to be noise. Larger values mean the two samplers are statistically tied.
 - **Runtime** is the mean wall-clock time of `study.optimize(...)` with `InMemoryStorage`, so it includes Optuna's own overhead.
 
-Environment: Optuna 5.0, Python 3.12, `gars==0.12.2`, Linux x86_64.
+Environment: Optuna 5.0, Python 3.12, `gars==0.12.3`, Linux x86_64.
 
 #### Continuous, single-objective
 
@@ -201,7 +201,7 @@ Environment: Optuna 5.0, Python 3.12, `gars==0.12.2`, Linux x86_64.
 | --------------------------- | --------------------------- | ------------------------------------------------------------------------------- | -------------------------------------- | -------------------- | --------------------- | --------- | ------- | -------------------------- |
 | CMA-ES                      | 10D Rosenbrock, 300 trials  | `GarsSampler(algorithm="cmaes")`                                                | `CmaEsSampler()`                       | 103.1 [62.1, 202.1]  | 88.1 [73.9, 215.3]    | 10 / 20   | 0.784   | 138 vs 553 ms (4.0x)       |
 | CMA-ES                      | 10D Rosenbrock, 1000 trials | `GarsSampler(algorithm="cmaes")`                                                | `CmaEsSampler()`                       | 8.30 [7.11, 9.94]    | 8.22 [7.35, 8.67]     | 11 / 20   | 0.674   | 414 vs 2042 ms (4.9x)      |
-| sep-CMA-ES                  | 50D Rosenbrock, 500 trials  | `GarsSampler(algorithm="sep-cmaes")`                                            | `CmaEsSampler(use_separable_cma=True)` | 35546 [28966, 49434] | 26588 [17704, 32951]  | 7 / 20    | 0.008   | 836 vs 1894 ms (2.3x)      |
+| sep-CMA-ES                  | 50D Rosenbrock, 500 trials  | `GarsSampler(algorithm="sep-cmaes")`                                            | `CmaEsSampler(use_separable_cma=True)` | 32592 [25075, 36206] | 26588 [17704, 32951]  | 11 / 20   | 0.368   | 900 vs 2207 ms (2.5x)      |
 | Real-coded GA (Gaussian)    | 10D Rastrigin, 500 trials   | `GarsSampler(algorithm="ga", n_pop=50)`                                         | `NSGAIISampler(population_size=50)`    | 23.2 [20.5, 28.2]    | 40.5 [34.1, 42.1]     | 18 / 20   | < 0.001 | 199 vs 605 ms (3.0x)       |
 | Real-coded GA (SBX + poly.) | 10D Rastrigin, 500 trials   | `GarsSampler(algorithm="ga", crossover="sbx", mutation="polynomial", n_pop=50)` | `NSGAIISampler(population_size=50)`    | 28.3 [22.4, 31.8]    | 40.5 [34.1, 42.1]     | 18 / 20   | 0.002   | 207 vs 620 ms (3.0x)       |
 
@@ -236,14 +236,13 @@ PSO and MOEA/D have no direct equivalent in `optuna.samplers`, so they are shown
 
 #### Summary and caveats
 
-- On most workloads `GarsSampler` is about 2 to 5 times faster than the matched built-in sampler, and the final result is either statistically tied (CMA-ES, knapsack, NSGA-III) or better (GA on Rastrigin, pressure vessel, NSGA-II on ZDT1).
-- The one case where the built-in sampler is clearly better is sep-CMA-ES on 50D Rosenbrock with 500 trials (p = 0.008). If you rely on sep-CMA-ES in high dimensions with a short budget, `CmaEsSampler(use_separable_cma=True)` is the safer choice for now.
+- On most workloads `GarsSampler` is about 2 to 5 times faster than the matched built-in sampler, and the final result is either statistically tied (CMA-ES, sep-CMA-ES, knapsack, NSGA-III) or better (GA on Rastrigin, pressure vessel, NSGA-II on ZDT1).
 - When each trial is expensive and the budget is small (roughly 100 trials or fewer), surrogate-based samplers such as `TPESampler` and `GPSampler` are usually more sample-efficient than any evolutionary method, including these.
 
 ### Test
 
 ```bash
-pip install "gars>=0.12.2" optuna optunahub pytest
+pip install "gars>=0.12.3" optuna optunahub pytest
 pytest package/samplers/gars
 ```
 
