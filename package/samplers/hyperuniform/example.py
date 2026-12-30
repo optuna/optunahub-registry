@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import optuna
 import optunahub
 
@@ -12,7 +10,6 @@ def objective(trial: optuna.Trial) -> float:
     return x**2 + y**2
 
 
-registry_root = Path(__file__).resolve().parents[2]
 module = optunahub.load_module("samplers/hyperuniform")
 
 
