@@ -9,7 +9,7 @@ license: MIT License
 
 ## Abstract
 
-CatCMA with Margin \[Hamano et al. 2025\]
+CatCMA with Margin [Hamano et al. 2025]
 CatCMA with Margin (CatCMAwM) is a method for mixed-variable optimization problems, simultaneously optimizing continuous, integer, and categorical variables. CatCMAwM extends CatCMA by introducing a novel integer handling mechanism, and supports arbitrary combinations of continuous, integer, and categorical variables in a unified framework.
 This Optuna sampler uses https://github.com/CyberAgentAILab/cmaes under the hood, so please refer to it for details.
 
@@ -28,7 +28,7 @@ import optunahub
 
 
 def SphereIntCOM(x: np.ndarray, z: np.ndarray, c: np.ndarray) -> float:
-    return sum(x * x) + sum(z * z) + len(c) - sum(c[:, 0])
+    return float(np.sum(x * x) + np.sum(z * z) + len(c) - np.sum(c[:, 0]))
 
 
 def objective(trial: optuna.Trial) -> float:
