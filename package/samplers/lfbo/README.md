@@ -9,15 +9,17 @@ license: MIT License
 
 ## Abstract
 
-Most Bayesian optimization methods model the objective and then derive an acquisition function from the model. LFBO (Song et al., ICML 2022) skips the model and learns the acquisition function directly with a classifier.
+This package brings likelihood-free Bayesian optimization (LFBO, Song et al., ICML 2022) to Optuna. Standard Bayesian optimization first fits a model of the objective, such as a Gaussian process, and then builds an acquisition function on top of that model. LFBO leaves out the model and learns the acquisition function directly with a classifier.
 
-1. Take the best fraction `gamma` of the completed trials and call them good.
-1. Train a classifier to separate the good trials from all trials. Each good trial is weighted by how far it beats the threshold.
-1. Score random candidates with the classifier and suggest the one with the highest probability of being good.
+Once `n_startup_trials` random trials are done, every new trial is chosen like this:
 
-With these weights, the ratio `C(x) / (1 - C(x))` of the ideal classifier is proportional to the expected improvement. If all good trials get the same weight, the method becomes BORE (Tiao et al., ICML 2021), which corresponds to the probability of improvement.
+1. The best `gamma` fraction of the completed trials is marked as good. With the default `utility="ei"`, each good trial is weighted by how much it improves on the cutoff value.
+1. A classifier learns to tell the weighted good trials apart from all completed trials.
+1. The classifier scores `n_candidates` random points of the search space, and the point with the highest score is suggested.
 
-Any scikit-learn classifier that supports `sample_weight` can be used. The default is a random forest, which handles numerical, categorical and mixed search spaces.
+Because of these weights, the odds `C(x) / (1 - C(x))` of an ideal classifier are proportional to the expected improvement at `x`, so the top-scoring point is the most promising one. With `utility="pi"`, all good trials get the same weight, the odds follow the probability of improvement instead, and the method is BORE (Tiao et al., ICML 2021).
+
+You can pass any scikit-learn classifier that has `predict_proba` and whose `fit` accepts `sample_weight`. The default random forest handles numerical, categorical and mixed search spaces.
 
 ## APIs
 
