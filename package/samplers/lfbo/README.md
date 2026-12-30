@@ -15,7 +15,7 @@ Once `n_startup_trials` random trials are done, every new trial is chosen like t
 
 1. The best `gamma` fraction of the completed trials is marked as good. With the default `utility="ei"`, each good trial is weighted by how much it improves on the cutoff value.
 1. A classifier learns to tell the weighted good trials apart from all completed trials.
-1. The classifier scores `n_candidates` random points of the search space, and the point with the highest score is suggested.
+1. `n_candidates` random points of the search space that have not been tried yet are drawn. The classifier scores them, and the point with the highest score is suggested. With probability `random_prob` (0.1 by default), one of these points is suggested at random instead, so that the search cannot get stuck on a plateau. This random step is not part of the paper (see "Difference from the paper" below).
 
 Because of these weights, the odds `C(x) / (1 - C(x))` of an ideal classifier are proportional to the expected improvement at `x`, so the top-scoring point is the most promising one. With `utility="pi"`, all good trials get the same weight, the odds follow the probability of improvement instead, and the method is BORE (Tiao et al., ICML 2021).
 
