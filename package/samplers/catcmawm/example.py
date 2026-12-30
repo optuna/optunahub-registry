@@ -12,7 +12,7 @@ import optunahub
 
 
 def SphereIntCOM(x: np.ndarray, z: np.ndarray, c: np.ndarray) -> float:
-    return sum(x * x) + sum(z * z) + len(c) - sum(c[:, 0])
+    return float(np.sum(x * x) + np.sum(z * z) + len(c) - np.sum(c[:, 0]))
 
 
 def objective(trial: optuna.Trial) -> float:
