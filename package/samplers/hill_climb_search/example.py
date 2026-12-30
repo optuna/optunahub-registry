@@ -9,7 +9,7 @@ if __name__ == "__main__":
         y = trial.suggest_int("y", -10, 10)
         return -(x**2 + y**2)
 
-    module = optunahub.load_module(package="samplers/hill-climb-search")
+    module = optunahub.load_module(package="samplers/hill_climb_search")
     sampler = module.HillClimbingSampler()
     study = optuna.create_study(sampler=sampler)
     study.optimize(objective, n_trials=20)
