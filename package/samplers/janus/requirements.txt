@@ -1,5 +1,4 @@
 optuna
 optunahub
 numpy
-torch
-evotorch
+janus-optuna[pareto] @ git+https://github.com/hongyuanyu/JANUS.git@a9cdddf092746dd8bb1ce01846acc3720eee3005
