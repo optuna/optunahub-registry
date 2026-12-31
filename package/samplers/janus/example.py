@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import logging
 from pathlib import Path
 
 import numpy as np
@@ -36,8 +35,7 @@ if __name__ == "__main__":
     JanusSampler = optunahub.load_local_module(
         package="samplers/janus", registry_root=str(Path(__file__).resolve().parents[2])
     ).JanusSampler
-    logging.getLogger("evotorch.core").setLevel(logging.WARNING)
-    sampler = JanusSampler(seed=0, n_startup_trials=17)
+    sampler = JanusSampler(seed=0, n_startup_trials=17, cma_opts={"popsize": 17})
     study = optuna.create_study(direction="minimize", sampler=sampler)
     study.optimize(
         lambda trial: objective(trial, scalar=args.scalar),

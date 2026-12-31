@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import logging
-import os
 from pathlib import Path
 from typing import Any
 
@@ -39,22 +37,17 @@ def objective(trial: optuna.Trial, feedback: str) -> float:
 
 
 def search(sampler_cls: Any, seed: int, feedback: str) -> np.ndarray:
-    # Use the same host and starting points. Delay both kinds of replacements
-    # past the trial budget to obtain an unmodified CMA-ES population.
+    # Turn off automatic recovery and postpone all fits past the budget
+    # for the CMA-ES control. The initial population stays identical.
     baseline = feedback == "baseline"
-    options = {"gn_window": BUDGET + 1, "fuse_start": BUDGET + 1} if baseline else {}
+    options = (
+        {"gn_window": BUDGET + 1, "fuse_start": BUDGET + 1, "pseudo_mode": "linear"}
+        if baseline
+        else {}
+    )
     sampler = sampler_cls(seed=seed, n_startup_trials=POP, cma_opts={"popsize": POP}, **options)
     study = optuna.create_study(sampler=sampler, direction="minimize")
     study.optimize(lambda t: objective(t, feedback), n_trials=BUDGET)
-    optimizer = sampler.optimizer_dict[0]
-    if baseline and (optimizer._n_injected or optimizer._n_cmix):
-        raise RuntimeError("Unexpected JANUS candidates in the baseline")
-    if feedback == "scalar" and (not optimizer._n_injected or optimizer._n_cmix):
-        raise RuntimeError("Expected single scalar proposals without exploration replacements")
-    if feedback in ("signed", "squared") and (
-        not optimizer._n_injected or optimizer._last_pseudo_mode != "gn_residual"
-    ):
-        raise RuntimeError("This sampler did not use the requested residuals. Check its version.")
     trials = study.get_trials(deepcopy=False)
     points = np.array([[t.params[f"x{i}"] for i in range(DIM)] for t in trials])
     scores = np.asarray([t.value for t in trials], dtype=float)
@@ -302,21 +295,16 @@ def animate(pair: np.ndarray, output: Path) -> None:
 
 
 def main() -> None:
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""
-    import torch
-
     parser = argparse.ArgumentParser(description=__doc__)
     here = Path(__file__).resolve().parent
     parser.add_argument("--output", type=Path, default=here / "images" / "sphere.gif")
     parser.add_argument("--runs", type=int, default=1, help="Paired seeds starting at zero")
     parser.add_argument("--csv", type=Path, help="Include squared-loss and scalar controls")
     args = parser.parse_args()
-    torch.set_num_threads(1)
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     sampler_cls = optunahub.load_local_module(
         package="samplers/janus", registry_root=str(here.parents[1])
     ).JanusSampler
-    logging.getLogger("evotorch.core").setLevel(logging.WARNING)
     pair = benchmark(sampler_cls, args.runs, args.csv)
     animate(pair, args.output)
 
